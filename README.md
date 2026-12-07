@@ -14,11 +14,13 @@ Open [http://127.0.0.1:4173](http://127.0.0.1:4173). The app uses bundled maps a
 
 ## Practice and plans
 
-Start daily practice from **Today**, or open **Continents** to study a single deck. You’ll review countries that are due, see the names and locations of new countries, then recall their names from the map. A small, unambiguous typo counts as correct. A missed answer shows the correct name and gets one retry in the same session.
+Start daily practice from **Today**, or open **Continents** to study a single deck. You’ll review countries that are due, see the names and locations of new countries, then recall their names from the map. A small, unambiguous typo counts as correct. If you guess a different country, the map shows your guess in red and the answer in green. A missed answer gets one retry in the same session.
 
 Drag the practice map to pan. Use the map buttons, mouse wheel, or a two-finger pinch to zoom. With the map focused, use the arrow keys to pan, + and − to zoom, and 0 to reset.
 
-Choose **New plan** to set a continent and a duration of 1–365 days. Meridian distributes still-unseen countries across the introduction days and sets aside up to three final days for review on longer plans. The schedule shows how many countries are introduced each day. Missed introductions carry forward, and spaced reviews continue after the target date. The date is a coverage target, and retention builds over subsequent reviews.
+Choose **New plan** to study a continent or **All continents** over 1–365 days. Meridian distributes still-unseen countries across the introduction days and sets aside up to three final days for review on longer plans. Plans share country progress, and missed introductions carry forward. The target date is for coverage, and retention builds over subsequent reviews.
+
+A one-day plan introduces up to 12 countries per block. After the first recall, it offers another recall about 20 minutes later and a second review about two hours after that when time allows. Start early to leave time for both reviews. The intraday reviews complement the usual next-day review. The block size and intervals are Meridian’s defaults, informed by research showing that the timing of retrieval affects near-term and later recall. [Karpicke and Roediger, 2007](https://pubmed.ncbi.nlm.nih.gov/17576148/)
 
 The six decks contain 193 UN member states plus Palestine and Vatican City. Continent assignments use UN M49 groupings, with Central America and the Caribbean in the North America deck. The maps use Natural Earth’s default boundary data and practice views focus on the main country area. [UN M49](https://unstats.un.org/unsd/methodology/m49/overview/) · [Natural Earth](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-admin-0-countries/)
 

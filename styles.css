@@ -26,6 +26,9 @@
   --canvas: #f6f7f4;
   --map-water: #eaf1e8;
   --map-land: #b6cab9;
+  --map-highlight: #39715a;
+  --map-outline: #f4f7f2;
+  --map-wrong: #a4463f;
   --ink: #1e2721;
   --muted: #57645c;
   --line: #dce3da;
@@ -333,14 +336,10 @@ progress::-moz-progress-bar { background: #5d896d; }
 .session-progress { display: grid; gap: 5px; min-width: 115px; color: var(--muted); font: 12px var(--font-mono); }
 .session-progress progress { width: 100%; }
 .exercise { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: hidden; }
-.study-map { position: relative; display: grid; place-items: center; min-height: clamp(175px, 47vw, 430px); background: var(--map-water); overflow: hidden; }
+.study-map { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; min-height: clamp(175px, 47vw, 430px); background: var(--map-water); overflow: hidden; }
 .map-canvas { display: block; width: 100%; height: clamp(175px, 47vw, 430px); cursor: grab; touch-action: none; }
 .map-canvas:focus-visible { outline-offset: -3px; }
 .map-canvas.is-panning { cursor: grabbing; }
-.map-neighbors, .map-highlight, .map-point { vector-effect: non-scaling-stroke; }
-.map-neighbors { fill: var(--map-land); stroke: #f4f7f2; stroke-width: 1.1; stroke-linejoin: round; }
-.map-highlight { fill: #39715a; stroke: #f4f7f2; stroke-width: 1.25; stroke-linejoin: round; }
-.map-point { fill: #265746; stroke: white; stroke-width: 2; }
 .map-tools { position: absolute; top: 11px; right: 11px; display: grid; border: 1px solid #cdd9ce; border-radius: 6px; background: var(--surface); }
 .map-button { display: grid; place-items: center; width: 38px; height: 38px; border: 0; background: transparent; color: var(--green); }
 .map-button + .map-button { border-top: 1px solid var(--line-quiet); }
@@ -353,6 +352,8 @@ progress::-moz-progress-bar { background: #5d896d; }
 .answer-display { margin-bottom: 12px; }
 .answer-display h2 { margin: 3px 0; }
 .answer-display p { margin-top: 3px; color: var(--muted); font-size: 14px; }
+.wrong-guess { display: flex; align-items: center; gap: 6px; }
+.wrong-guess span { width: 9px; height: 9px; border-radius: 50%; background: var(--map-wrong); }
 .answer-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .answer-form input { min-width: 160px; width: min(100%, 300px); }
 .correct-text, .missed-text { color: var(--green); font-weight: 650; font-size: 14px; }

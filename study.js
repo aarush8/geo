@@ -24,6 +24,9 @@ for (let index = 0; index < countries.length; index++) {
 
 const intervals = [1, 3, 7, 14, 30, 60]
 const dailyNew = 8
+export const oneDayBlockSize = 12
+const firstSameDayGap = 20 * 60_000
+const secondSameDayGap = 120 * 60_000
 
 export function dayNumber(date = new Date()) {
   return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000
@@ -44,7 +47,7 @@ export function pace(days) {
 }
 
 export function makePlan(state, region, days, today) {
-  const ids = countriesByRegion.get(region)
+  const ids = (countriesByRegion.get(region) ?? worldOrder)
     .filter(country => !state.cards[country.id])
     .map(country => country.id)
   return { days, ids, start: today }
@@ -67,12 +70,16 @@ export function savePlan(state, region, plan, today) {
   const session = state.session
   if (!session?.steps.length) return
 
-  const available = new Set(planNew(plan, state.cards, today))
+  const queue = queueFor(state, session.scope, today)
+  const available = new Set(queue.fresh)
   const removed = new Set()
   session.steps = session.steps.filter(step => {
-    if (state.cards[step.id] || countryById.get(step.id).region !== region) return true
+    if (state.cards[step.id] || (region !== 'world' && countryById.get(step.id).region !== region)) return true
     if (available.has(step.id)) {
-      if (step.kind === 'learn') step.planned = true
+      if (step.kind === 'learn') {
+        step.planned = queue.planned.has(step.id)
+        step.oneDay = queue.oneDay.has(step.id)
+      }
       return true
     }
     removed.add(step.id)
@@ -92,23 +99,45 @@ export function progress(state, scope) {
   }
 }
 
-export function queueFor(state, scope, today) {
+export function queueFor(state, scope, today, now = Date.now()) {
   const deck = countriesByRegion.get(scope) ?? worldOrder
-  const due = deck
+  const regularDue = deck
     .filter(({ id }) => state.cards[id]?.due <= today)
     .sort((a, b) => state.cards[a.id].due - state.cards[b.id].due)
     .map(({ id }) => id)
-  const plans = scope ? [state.plans[scope]].filter(Boolean) : Object.values(state.plans)
-  const planned = plans.flatMap(plan => planNew(plan, state.cards, today))
+  const plans = scope ? [state.plans[scope] ?? state.plans.world].filter(Boolean) : Object.values(state.plans)
+  const scheduled = plans.map(plan => ({ plan, ids: planNew(plan, state.cards, today) }))
+  const planned = new Set(scheduled.flatMap(({ ids }) => ids))
+  const oneDayPlans = scheduled.filter(({ plan }) => plan.days === 1 && plan.start === today)
+  const oneDay = new Set(oneDayPlans.flatMap(({ ids }) => ids))
+  const sameDay = new Set(deck.filter(({ id }) => {
+    const card = state.cards[id]
+    return card?.due > today && card.sameDay?.day === today &&
+      Number.isFinite(card.sameDay.readyAt) && card.sameDay.readyAt <= now
+  }).map(({ id }) => id))
+  const shortBlock = oneDayPlans.length > 0 || sameDay.size > 0 ||
+    scheduled.some(({ plan, ids }) => plan.days === 1 && ids.length)
+  const allDue = [...sameDay, ...regularDue]
+  const due = shortBlock ? allDue.slice(0, oneDayBlockSize) : allDue
   const hasUnfinishedPlan = plans.some(plan => plan.ids.some(id => !state.cards[id]))
   const introduced = deck.filter(({ id }) => (
     state.cards[id]?.introduced === today && !state.cards[id].planned
   )).length
   const available = Math.max(0, dailyNew - introduced)
-  const fresh = hasUnfinishedPlan
-    ? planned
+  const plannedHere = deck.filter(({ id }) => planned.has(id)).map(({ id }) => id)
+  const availableNew = hasUnfinishedPlan
+    ? [...plannedHere.filter(id => oneDay.has(id)), ...plannedHere.filter(id => !oneDay.has(id))]
     : deck.filter(({ id }) => !state.cards[id]).slice(0, available).map(({ id }) => id)
-  return { due, fresh, planned: new Set(planned) }
+  const fresh = shortBlock ? availableNew.slice(0, oneDayBlockSize) : availableNew
+  return { due, fresh, planned, oneDay, sameDay, shortBlock }
+}
+
+export function nextSameDayReview(state, scope, today, now = Date.now()) {
+  const deck = countriesByRegion.get(scope) ?? countries
+  const next = Math.min(...deck.map(({ id }) => state.cards[id]?.sameDay)
+    .filter(review => review?.day === today && review.readyAt > now)
+    .map(review => review.readyAt))
+  return Number.isFinite(next) ? next : null
 }
 
 export function nextReview(state, scope, today) {
@@ -119,39 +148,57 @@ export function nextReview(state, scope, today) {
 }
 
 export function beginSession(scope, queue) {
-  const steps = queue.due.map(id => ({ id, kind: 'recall' }))
+  const steps = queue.due.map(id => ({ id, kind: 'recall', sameDay: queue.sameDay?.has(id) }))
   const groupSize = 4
   for (let start = 0; start < queue.fresh.length; start += groupSize) {
     const group = queue.fresh.slice(start, start + groupSize)
-    steps.push(...group.map(id => ({ id, kind: 'learn', planned: queue.planned.has(id) })))
+    steps.push(...group.map(id => ({
+      id, kind: 'learn', planned: queue.planned.has(id), oneDay: queue.oneDay?.has(id),
+    })))
     steps.push(...group.map(id => ({ id, kind: 'recall' })))
   }
   return {
-    scope, steps, newCount: queue.fresh.length, reviewCount: queue.due.length,
+    scope, steps, newCount: queue.fresh.length, reviewCount: queue.due.length, shortBlock: queue.shortBlock,
     feedback: null, results: {}, recalled: {}, retries: 0,
   }
 }
 
 export function introduce(state, today) {
   const session = state.session
-  const { id, planned } = session.steps.shift()
-  state.cards[id] ??= { introduced: today, due: today, stage: 0, planned }
+  const { id, planned, oneDay } = session.steps.shift()
+  if (state.cards[id]) return
+  state.cards[id] = { introduced: today, due: today, stage: 0, planned }
+  if (oneDay) state.cards[id].sameDay = { day: today, round: 0, readyAt: null }
 }
 
-export function recall(state, correct, today, corrected = false) {
+export function recall(state, answer, today, now = Date.now()) {
   const session = state.session
-  const { id, retry } = session.steps[0]
+  const { id, retry, sameDay } = session.steps[0]
   const card = state.cards[id]
-  const stage = correct ? Math.min(card.stage + 1, intervals.length) : 0
+  const correct = answer.grade !== 'incorrect'
+  const withinDay = sameDay && card.introduced === today
+  const stage = correct ? Math.min(card.stage + (withinDay && card.stage ? 0 : 1), intervals.length) : 0
   const interval = intervals[Math.max(0, stage - 1)]
   Object.assign(card, { stage, due: today + interval })
+  const checkpoint = card.sameDay
+  if (checkpoint && !retry) {
+    const delay = withinDay ? secondSameDayGap : firstSameDayGap
+    const readyAt = now + delay
+    if (checkpoint.day !== today || checkpoint.round >= 1 || dayNumber(new Date(readyAt)) !== today) {
+      delete card.sameDay
+    } else {
+      if (withinDay) checkpoint.round++
+      checkpoint.readyAt = readyAt
+    }
+  }
   session.results[id] = correct
   if (!retry) session.recalled[id] = true
   if (!correct && !retry) {
-    session.steps.splice(Math.min(4, session.steps.length), 0, { id, kind: 'recall', retry: true })
+    session.steps.splice(Math.min(4, session.steps.length), 0, { id, kind: 'recall', retry: true, sameDay })
     session.retries++
   }
-  session.feedback = { correct, corrected, interval }
+  session.feedback = { correct, corrected: answer.grade === 'corrected', interval }
+  if (!correct && answer.countryId) session.feedback.guess = answer.countryId
 }
 
 function normalize(text) {
@@ -179,15 +226,22 @@ function oneEditAway(first, second) {
 export function gradeAnswer(guess, country) {
   const normalized = normalize(guess)
   const candidates = normalized.startsWith('the') ? [normalized, normalized.slice(3)] : [normalized]
-  if (candidates.some(answer => answerNames.get(country.id).includes(answer))) return 'correct'
+  if (candidates.some(answer => answerNames.get(country.id).includes(answer))) {
+    return { grade: 'correct' }
+  }
+
+  for (const [id, names] of answerNames) {
+    if (candidates.some(answer => names.includes(answer))) return { grade: 'incorrect', countryId: id }
+  }
 
   let correction
   for (const [id, names] of answerNames) {
-    if (candidates.some(answer => names.includes(answer))) return 'incorrect'
     if (!candidates.some(answer => answer.length >= 3 &&
         names.some(name => name.length >= 4 && oneEditAway(answer, name)))) continue
-    if (correction && correction !== id) return 'incorrect'
+    if (correction) return { grade: 'incorrect' }
     correction = id
   }
-  return correction === country.id ? 'corrected' : 'incorrect'
+  if (correction === country.id) return { grade: 'corrected' }
+  if (correction) return { grade: 'incorrect', countryId: correction }
+  return { grade: 'incorrect' }
 }
