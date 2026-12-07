@@ -24,6 +24,12 @@ A one-day plan introduces up to 12 countries per block. After the first recall, 
 
 The six decks contain 193 UN member states plus Palestine and Vatican City. Continent assignments use UN M49 groupings, with Central America and the Caribbean in the North America deck. The maps use Natural Earth’s default boundary data and practice views focus on the main country area. [UN M49](https://unstats.un.org/unsd/methodology/m49/overview/) · [Natural Earth](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-admin-0-countries/)
 
+## Raw study data
+
+**Study data → Download raw JSON** exports the current progress snapshot, country catalog, and activity history. Progress and plans use `localStorage`. New activity is appended to the `meridian-activity` IndexedDB database in the current browser profile and site origin. The app records answer edits, submitted answers, grades, retries, introductions, map interactions, review scheduling, session activity, and plan changes. Activity starts when you open this version of Meridian.
+
+Each record has a `type`, a Unix `timestampMs`, the `localDate` and `utcOffsetMinutes` at the time of the event, a `pageId`, and a `pageSequence`. Join practice activity on `sessionId` and `promptId`. A `presentationId` distinguishes each time a prompt or its feedback is displayed, including across reloads. The `timing` fields capture elapsed time within that presentation, time while the tab was visible and focused, and time after its map was drawn. An answer event includes the country’s review state before and after grading. Browser storage can be cleared, so keep any exports you want to retain.
+
 ## Publish on GitHub Pages
 
 From this directory, create and push a public project repository named `geo` under the same GitHub account as Memos.

@@ -25,7 +25,7 @@ jobs:
       - name: Collect static files
         run: |
           mkdir -p "$RUNNER_TEMP/meridian-site"
-          cp index.html styles.css app.js catalog.js study.js map.js "$RUNNER_TEMP/meridian-site/"
+          cp index.html styles.css app.js activity.js catalog.js study.js map.js "$RUNNER_TEMP/meridian-site/"
           cp -R assets "$RUNNER_TEMP/meridian-site/"
       - uses: actions/upload-pages-artifact@v5.0.0
         with:

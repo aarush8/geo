@@ -4,6 +4,9 @@ import {
   introduce, recall, gradeAnswer, oneDayBlockSize, nextSameDayReview,
 } from './study.js'
 import { getGeography, paintMap } from './map.js'
+import {
+  countActivity, logActivity, logPromptActivity, noteAnswerEdit, noteMapReady, readActivity, showPrompt,
+} from './activity.js'
 
 const storageKey = 'meridian-study-v1'
 const main = document.querySelector('main')
@@ -16,6 +19,7 @@ let today = dayNumber()
 let focusReturn
 let practiceView = {}
 let reviewTimer
+let lastRoute
 
 const icon = (name, className = '') => `<svg class="icon ${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`
 const silhouette = id => `<svg class="silhouette" aria-hidden="true"><use href="assets/continents.svg#${id}"/></svg>`
@@ -56,7 +60,7 @@ function save() {
 
 function readRoute() {
   const [route, id] = (location.hash.slice(1) || 'today').split('/')
-  return ['today', 'continents', 'plans', 'method', 'practice'].includes(route)
+  return ['today', 'continents', 'plans', 'method', 'practice', 'data'].includes(route)
     ? [route, regionById.has(id) || (route === 'plans' && id === 'world') ? id : undefined] : ['today']
 }
 
@@ -67,6 +71,25 @@ function go(route) {
 
 function activeSession() {
   return state.session?.steps.length ? state.session : null
+}
+
+function identifySession(session, startedAtMs = null) {
+  if (session.id) return
+  Object.assign(session, { id: crypto.randomUUID(), stepIndex: 0, startedAtMs })
+}
+
+function sessionActivity(session) {
+  return {
+    sessionId: session.id,
+    scope: session.scope ?? 'world',
+    stepIndex: session.stepIndex,
+    newCount: session.newCount,
+    reviewCount: session.reviewCount,
+    reviewedCount: Object.keys(session.recalled).length,
+    retryCount: session.retries,
+    remainingSteps: session.steps.length,
+    startedAtMs: session.startedAtMs,
+  }
 }
 
 function startButton(scope, queue) {
@@ -259,13 +282,70 @@ function renderMethod() {
     </div>`
 }
 
+function renderData() {
+  main.innerHTML = heading('Study data', 'Your raw practice history and current progress.') + `
+    <section class="plan-panel">
+      <h2>Download your activity</h2>
+      <p>Includes typed answers, timing, map interactions, study sessions, review scheduling, and plan changes.</p>
+      <p>Activity is stored in this browser. Each browser profile and site address has its own history.</p>
+      <button class="button button-primary" type="button" data-action="export-data">Download raw JSON</button>
+      <p id="activity-status" class="activity-status" role="status"></p>
+    </section>`
+  const status = document.querySelector('#activity-status')
+  countActivity().then(count => {
+    if (status.isConnected && !status.textContent) status.textContent = `${plural(count, 'event')} saved.`
+  }).catch(() => {
+    if (status.isConnected && !status.textContent) status.textContent = 'The activity log is unavailable in this browser.'
+  })
+}
+
+async function exportData(button) {
+  const status = document.querySelector('#activity-status')
+  status.textContent = 'Preparing download…'
+  button.disabled = true
+  const progressSnapshot = structuredClone(state)
+  try {
+    const activity = await readActivity()
+    const exportedAt = new Date().toISOString()
+    const json = JSON.stringify({
+      schemaVersion: 1,
+      exportedAt,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      progress: progressSnapshot,
+      countries: [...countryById.values()],
+      ...activity,
+    })
+    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `meridian-study-data-${exportedAt.slice(0, 10)}.json`
+    document.body.append(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 30_000)
+    const failures = activity.writeFailuresInThisPage
+    status.textContent = `${plural(activity.events.length, 'event')} exported.${
+      failures ? ` ${plural(failures, 'write')} failed in this tab.` : ''}`
+  } catch {
+    status.textContent = 'Couldn’t read the activity log. Try the download again.'
+  } finally {
+    button.disabled = false
+  }
+}
+
 function loadPracticeMap(country, showName, guess) {
   const element = document.querySelector('#study-map')
   const view = practiceView
   getGeography().then(geography => {
-    if (element.isConnected) paintMap(element, geography, country, showName, view, guess)
+    if (!element.isConnected) return
+    paintMap(element, geography, country, showName, view, guess, ({ kind, ...details }) => {
+      if (!element.isConnected) return
+      if (kind === 'ready') noteMapReady(details)
+      else logPromptActivity('map_interaction', { kind, ...details })
+    })
   }).catch(() => {
     if (element.isConnected) {
+      logPromptActivity('map_load_failed')
       element.innerHTML = '<div class="map-failure"><p>The map couldn’t load.</p><button type="button" class="button button-outline" data-action="retry-map">Retry</button></div>'
     }
   })
@@ -277,6 +357,7 @@ function renderPractice() {
   const home = scope === 'world' ? '#plans/world' : scope ? '#continents/' + scope : '#today'
   const regionName = planName(scope) || 'World'
   if (!session) {
+    showPrompt(null, 'no_session')
     main.innerHTML = heading('Practice', 'Start a session from Today or choose a continent.') +
       `<a href="#today" class="button button-primary">Go to Today ${icon('arrow')}</a>`
     return
@@ -286,6 +367,7 @@ function renderPractice() {
   const count = session.newCount + session.reviewCount
   const practiced = Object.keys(session.recalled).length
   if (!item) {
+    showPrompt(null, 'session_complete')
     const correct = Object.values(session.results).filter(Boolean).length
     const queue = queueFor(state, scope, today)
     main.innerHTML = `${heading('Session complete', `${regionName} · ${countryCount(count)} practiced`)}
@@ -301,12 +383,31 @@ function renderPractice() {
     return
   }
 
+  if (!session.id) {
+    identifySession(session)
+    save()
+    logActivity('existing_session_tracked', sessionActivity(session))
+  }
   const country = countryById.get(item.id)
   const learn = item.kind === 'learn'
   const feedback = session.feedback
   const guess = countryById.get(feedback?.guess)
   const checkpoint = state.cards[country.id]?.sameDay
   const reviewTime = checkpoint?.day === today ? checkpoint.readyAt : null
+  showPrompt({
+    promptId: `${session.id}:${session.stepIndex}:${item.id}:${item.kind}:${Boolean(item.retry)}`,
+    sessionId: session.id,
+    stepIndex: session.stepIndex,
+    scope: scope ?? 'world',
+    phase: feedback ? 'feedback' : learn ? 'introduction' : 'recall',
+    countryId: item.id,
+    countryName: country.name,
+    continent: country.region,
+    retry: Boolean(item.retry),
+    sameDayReview: Boolean(item.sameDay),
+    planIntroduction: Boolean(item.planned),
+    countryState: state.cards[item.id] ?? null,
+  })
   main.innerHTML = `${back(home, scope ? regionName : 'Today')}
     <div class="session-heading">
       <h1>${learn ? 'Study the map' : 'Name the highlighted country'}</h1>
@@ -339,6 +440,12 @@ function renderPractice() {
 function render(focus = false) {
   today = dayNumber()
   const [route, id] = readRoute()
+  const routeKey = id ? `${route}/${id}` : route
+  if (routeKey !== lastRoute) {
+    logActivity('page_viewed', { route, region: id ?? null, previousRoute: lastRoute ?? null })
+    lastRoute = routeKey
+  }
+  if (route !== 'practice') showPrompt(null, 'left_practice')
   const scope = state.session?.scope
   const nav = route === 'practice' ? (scope === 'world' ? 'plans' : scope ? 'continents' : 'today') : route
   for (const link of document.querySelectorAll('[data-nav]')) {
@@ -350,7 +457,7 @@ function render(focus = false) {
   main.dataset.page = route
   const views = {
     today: renderToday, continents: renderContinents, plans: renderPlans,
-    method: renderMethod, practice: renderPractice,
+    method: renderMethod, practice: renderPractice, data: renderData,
   }
   views[route](id)
   clearTimeout(reviewTimer)
@@ -418,6 +525,12 @@ function openPlan(region, trigger) {
 function startPractice(scope) {
   const session = activeSession()
   if (session && (!scope || session.scope === scope)) {
+    if (!session.id) {
+      identifySession(session)
+      save()
+      logActivity('existing_session_tracked', sessionActivity(session))
+    }
+    logActivity('session_resumed', sessionActivity(session))
     go('practice')
     return
   }
@@ -427,10 +540,40 @@ function startPractice(scope) {
     return
   }
   if (session && !window.confirm('Switch practice decks? Completed answers and countries you’ve seen will stay saved.')) return
+  if (session) {
+    identifySession(session)
+    logActivity('session_replaced', { ...sessionActivity(session), reason: 'switched_decks' })
+  }
   state.session = beginSession(scope || null, queue)
+  identifySession(state.session, Date.now())
+  logActivity('session_started', {
+    ...sessionActivity(state.session),
+    reviewCountryIds: queue.due,
+    newCountryIds: queue.fresh,
+    sameDayReviewIds: queue.due.filter(id => queue.sameDay.has(id)),
+    planCountryIds: queue.fresh.filter(id => queue.planned.has(id)),
+  })
   practiceView = {}
   save()
   go('practice')
+}
+
+function submitRecall(rawAnswer, revealed = false) {
+  const session = state.session
+  const id = session.steps[0].id
+  const now = new Date()
+  const localDay = dayNumber(now)
+  const before = structuredClone(state.cards[id])
+  const grade = revealed ? { grade: 'incorrect' } : gradeAnswer(rawAnswer, countryById.get(id))
+  recall(state, grade, localDay, now.getTime())
+  logPromptActivity(revealed ? 'answer_revealed' : 'answer_submitted', {
+    rawAnswer,
+    grade: grade.grade,
+    recognizedCountryId: session.feedback.guess ?? (session.feedback.correct ? id : null),
+    feedback: session.feedback,
+    countryStateBefore: before,
+    countryStateAfter: state.cards[id],
+  })
 }
 
 function performStudyAction(action, id) {
@@ -438,13 +581,24 @@ function performStudyAction(action, id) {
   if (session?.steps[0]?.id !== id) return
   if (action === 'introduce' && session.steps[0].kind === 'learn') {
     introduce(state, dayNumber())
+    logPromptActivity('introduction_completed', { countryStateAfter: state.cards[id] })
+    session.stepIndex++
     practiceView = {}
   } else if (action === 'continue' && session.feedback) {
+    logPromptActivity('feedback_dismissed')
     session.steps.shift()
     session.feedback = null
+    session.stepIndex++
+    if (!session.steps.length) {
+      session.completedAtMs = Date.now()
+      logActivity('session_completed', {
+        ...sessionActivity(session), completedAtMs: session.completedAtMs, results: session.results,
+      })
+    }
     practiceView = {}
-  } else if (action === 'reveal' && !session.feedback) recall(state, { grade: 'incorrect' }, dayNumber())
-  else return
+  } else if (action === 'reveal' && !session.feedback) {
+    submitRecall(document.querySelector('#answer')?.value ?? '', true)
+  } else return
   save()
   render(true)
 }
@@ -456,9 +610,13 @@ document.addEventListener('click', event => {
   if (action === 'new-plan') openPlan(region, button)
   else if (action === 'close-dialog') dialog.close()
   else if (action === 'start') startPractice(region)
-  else if (action === 'retry-map') render(true)
-  else if (action === 'remove-plan' && state.plans[region]) {
+  else if (action === 'export-data') exportData(button)
+  else if (action === 'retry-map') {
+    logPromptActivity('map_retry_requested')
+    render(true)
+  } else if (action === 'remove-plan' && state.plans[region]) {
     if (!window.confirm('Remove this plan? Your country progress and due reviews will stay saved.')) return
+    logActivity('plan_removed', { scope: region, plan: state.plans[region] })
     delete state.plans[region]
     save()
     go('plans')
@@ -477,7 +635,18 @@ document.addEventListener('submit', event => {
       updatePreview()
       return
     }
+    const previousPlan = state.plans[id] ?? null
+    const session = activeSession()
+    const previousSteps = session?.steps.length
     savePlan(state, id, plan, start)
+    logActivity(previousPlan ? 'plan_updated' : 'plan_created', { scope: id, plan, previousPlan })
+    if (session && state.session?.steps.length !== previousSteps) {
+      identifySession(session)
+      logActivity('session_queue_changed', {
+        ...sessionActivity(session), previousSteps, remainingSteps: state.session?.steps.length ?? 0,
+        reason: 'plan_changed',
+      })
+    }
     save()
     dialog.close()
     go('plans/' + id)
@@ -488,16 +657,22 @@ document.addEventListener('submit', event => {
     if (item?.id !== event.target.dataset.step || session.feedback) return
     const input = event.target.elements.answer
     if (!input.value.trim()) {
+      logPromptActivity('answer_validation_failed', { rawAnswer: input.value })
       input.focus()
       return
     }
-    const answer = gradeAnswer(input.value, countryById.get(item.id))
-    recall(state, answer, dayNumber())
+    submitRecall(input.value)
     save()
     render(true)
   }
 })
 
+main.addEventListener('input', event => {
+  if (event.target.id === 'answer') noteAnswerEdit(event)
+})
+main.addEventListener('invalid', event => {
+  if (event.target.id === 'answer') logPromptActivity('answer_validation_failed', { rawAnswer: event.target.value })
+}, true)
 planForm.addEventListener('input', updatePreview)
 dialog.addEventListener('close', () => {
   if (focusReturn?.isConnected) focusReturn.focus()
@@ -516,5 +691,26 @@ window.addEventListener('storage', event => {
 })
 window.addEventListener('focus', () => {
   if (today !== dayNumber()) render()
+})
+window.addEventListener('pageshow', event => {
+  if (event.persisted) render()
+})
+window.addEventListener('meridian-activity-error', () => {
+  const status = document.querySelector('#storage-status')
+  if (!status.classList.contains('storage-error')) {
+    status.classList.add('storage-error')
+    status.innerHTML = '<span></span>Activity save failed'
+    status.setAttribute('role', 'status')
+  }
+})
+logActivity('app_opened', {
+  path: location.pathname,
+  timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  language: navigator.language,
+  viewportWidth: window.innerWidth,
+  viewportHeight: window.innerHeight,
+  currentCardCount: Object.keys(state.cards).length,
+  currentPlanCount: Object.keys(state.plans).length,
+  activeSessionId: activeSession()?.id ?? null,
 })
 render()

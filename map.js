@@ -113,7 +113,7 @@ function comparisonFrame(target, wrong) {
   return { longitude: (west + east) / 2, latitude: (south + north) / 2, width: east - west, height: north - south }
 }
 
-export function paintMap(container, geography, country, showName, view, guess) {
+export function paintMap(container, geography, country, showName, view, guess, onActivity) {
   const target = mapCountry(geography, country)
   const wrong = guess && mapCountry(geography, guess)
   const comparison = wrong && comparisonFrame(target, wrong)
@@ -151,6 +151,14 @@ export function paintMap(container, geography, country, showName, view, guess) {
   const maxZoom = 8
   let width, height, baseHeight, minZoom, initial
   let frame
+  let hasDrawn = false
+
+  function report(kind, details = {}) {
+    onActivity?.({
+      kind, zoom: view.zoom, longitude: view.x / aspect, latitude: -view.y,
+      width, height, ...details,
+    })
+  }
 
   function draw() {
     frame = undefined
@@ -209,6 +217,10 @@ export function paintMap(container, geography, country, showName, view, guess) {
 
     zoomIn.disabled = view.zoom >= maxZoom
     zoomOut.disabled = view.zoom <= minZoom
+    if (!hasDrawn) {
+      hasDrawn = true
+      report('ready')
+    }
   }
 
   function update() {
@@ -257,6 +269,10 @@ export function paintMap(container, geography, country, showName, view, guess) {
   }
 
   const pointers = new Map()
+  let gestureStart
+  let pinched = false
+  let wheelTimer
+  let wheelEvents = 0
   function gesture() {
     const [first, second] = pointers.values()
     if (!second) return { center: first, distance: 0 }
@@ -268,6 +284,10 @@ export function paintMap(container, geography, country, showName, view, guess) {
 
   canvas.addEventListener('pointerdown', event => {
     if (event.button !== 0 || pointers.size >= 2) return
+    if (!pointers.size) {
+      gestureStart = performance.now()
+      report('gesture_started', { pointerType: event.pointerType })
+    } else pinched = true
     pointers.set(event.pointerId, { x: event.offsetX, y: event.offsetY })
     canvas.setPointerCapture(event.pointerId)
     canvas.classList.add('is-panning')
@@ -281,14 +301,26 @@ export function paintMap(container, geography, country, showName, view, guess) {
     zoomBy(factor, before.center, after.center)
   })
   canvas.addEventListener('lostpointercapture', event => {
+    if (!pointers.has(event.pointerId)) return
     pointers.delete(event.pointerId)
-    if (!pointers.size) canvas.classList.remove('is-panning')
+    if (!pointers.size) {
+      canvas.classList.remove('is-panning')
+      report('gesture_ended', { pinched, durationMs: Math.round(performance.now() - gestureStart) })
+      pinched = false
+    }
   })
   canvas.addEventListener('wheel', event => {
     event.preventDefault()
     const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1
     const factor = Math.exp(-event.deltaY * units * 0.002)
     zoomBy(factor, { x: event.offsetX, y: event.offsetY })
+    if (!wheelEvents) report('wheel_started')
+    wheelEvents++
+    clearTimeout(wheelTimer)
+    wheelTimer = setTimeout(() => {
+      report('wheel_ended', { wheelEvents })
+      wheelEvents = 0
+    }, 180)
   }, { passive: false })
 
   controls.addEventListener('click', event => {
@@ -296,6 +328,8 @@ export function paintMap(container, geography, country, showName, view, guess) {
     if (action === 'in') zoomBy(1.4)
     else if (action === 'out') zoomBy(1 / 1.4)
     else if (action === 'reset') reset()
+    else return
+    report('control_used', { action })
   })
 
   canvas.addEventListener('keydown', event => {
@@ -306,13 +340,14 @@ export function paintMap(container, geography, country, showName, view, guess) {
       case 'ArrowUp': view.y -= step; break
       case 'ArrowDown': view.y += step; break
       case '+':
-      case '=': zoomBy(1.4); return event.preventDefault()
-      case '-': zoomBy(1 / 1.4); return event.preventDefault()
-      case '0': reset(); return event.preventDefault()
+      case '=': zoomBy(1.4); break
+      case '-': zoomBy(1 / 1.4); break
+      case '0': reset(); break
       default: return
     }
     event.preventDefault()
     update()
+    report('keyboard_used', { key: event.key })
   })
 
   const observer = new ResizeObserver(() => {
