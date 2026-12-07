@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Learn to identify countries on a map. Practice with spaced repetition and build a study plan for any continent.">
+  <meta name="theme-color" content="#f6f7f4">
+  <title>Meridian · Geography practice</title>
+  <link rel="icon" href="assets/compass.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="m3.5 10 8.5-6.6 8.5 6.6v9a1 1 0 0 1-1 1h-4.7v-6H9.2v6H4.5a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><ellipse cx="12" cy="12" rx="3.8" ry="8.5"/><path d="M3.7 12h16.6M5.5 7.2h13M5.5 16.8h13"/></symbol>
+    <symbol id="i-plans" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16m-11 4h1m4 0h1m-6 3h1"/></symbol>
+    <symbol id="i-method" viewBox="0 0 24 24"><path d="M12 6.5a7.9 7.9 0 0 0-8.5-1.8v13.2a8 8 0 0 1 8.5 1.8 8 8 0 0 1 8.5-1.8V4.7A7.9 7.9 0 0 0 12 6.5Zm0 0v13.1"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M5 11a7 7 0 1 1 2.1 6.1M5 5v6h6"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H5m6-6-6 6 6 6"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M12 5h7v7m0-7-9 9m7-1v6H5V7h6"/></symbol>
+  </svg>
+
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="layout">
+    <aside class="sidebar">
+      <a class="brand" href="#today" aria-label="Meridian home">
+        <img src="assets/compass.svg" width="35" height="35" alt="">
+        <span>Meridian</span>
+      </a>
+      <nav class="navigation" aria-label="Main navigation">
+        <a href="#today" data-nav="today" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg>Today</a>
+        <a href="#continents" data-nav="continents"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg>Continents</a>
+        <a href="#plans" data-nav="plans"><svg class="icon" aria-hidden="true"><use href="#i-plans"/></svg>Study plans</a>
+        <a href="#method" data-nav="method" class="method-link"><svg class="icon" aria-hidden="true"><use href="#i-method"/></svg>Learning method</a>
+      </nav>
+      <div class="storage-status" id="storage-status"><span></span>Saved on this device</div>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-inner">
+          <time id="today-date"></time>
+          <button class="button button-outline" type="button" data-action="new-plan"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New plan</button>
+        </div>
+      </header>
+      <main class="page" id="main" tabindex="-1">
+        <div class="page-heading">
+          <h1>Today</h1>
+          <p>Learn to place countries on the map, one session at a time.</p>
+        </div>
+        <section class="practice-panel" aria-labelledby="practice-title">
+          <div class="practice-intro">
+            <h2 id="practice-title">Daily practice</h2>
+            <p>Review what you’ve learned, then add a few new countries.</p>
+            <dl class="practice-stats">
+              <div><dt>Due for review</dt><dd>0</dd></div>
+              <div><dt>New countries</dt><dd>8</dd></div>
+            </dl>
+            <button class="button button-primary" type="button" data-action="start">Start practice <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+          </div>
+          <div class="world-panel">
+            <div class="map-label"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg>World map</div>
+            <img class="world-map" src="assets/world.svg" width="860" height="410" alt="World map with country boundaries">
+            <span class="map-credit">Natural Earth</span>
+          </div>
+        </section>
+        <section class="continent-section" aria-labelledby="continent-title">
+          <div class="section-heading">
+            <h2 id="continent-title">Continents</h2>
+            <p>Choose where you want to practice.</p>
+          </div>
+          <div class="continent-list">
+            <a class="continent-row" href="#continents/africa"><svg class="silhouette" aria-hidden="true"><use href="assets/continents.svg#africa"/></svg><span><strong>Africa</strong><small>54 countries</small></span><span class="region-count">0 / 54</span><svg class="icon row-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></a>
+            <a class="continent-row" href="#continents/asia"><svg class="silhouette" aria-hidden="true"><use href="assets/continents.svg#asia"/></svg><span><strong>Asia</strong><small>48 countries</small></span><span class="region-count">0 / 48</span><svg class="icon row-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></a>
+            <a class="continent-row" href="#continents/europe"><svg class="silhouette" aria-hidden="true"><use href="assets/continents.svg#europe"/></svg><span><strong>Europe</strong><small>44 countries</small></span><span class="region-count">0 / 44</span><svg class="icon row-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></a>
+            <a class="continent-row" href="#continents/north-america"><svg class="silhouette" aria-hidden="true"><use href="assets/continents.svg#north-america"/></svg><span><strong>North America</strong><small>23 countries</small></span><span class="region-count">0 / 23</span><svg class="icon row-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></a>
+            <a class="continent-row" href="#continents/south-america"><svg class="silhouette" aria-hidden="true"><use href="assets/continents.svg#south-america"/></svg><span><strong>South America</strong><small>12 countries</small></span><span class="region-count">0 / 12</span><svg class="icon row-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></a>
+            <a class="continent-row" href="#continents/oceania"><svg class="silhouette" aria-hidden="true"><use href="assets/continents.svg#oceania"/></svg><span><strong>Oceania</strong><small>14 countries</small></span><span class="region-count">0 / 14</span><svg class="icon row-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></a>
+          </div>
+        </section>
+        <noscript><p>Enable JavaScript to start a practice session and save your progress.</p></noscript>
+      </main>
+    </div>
+  </div>
+  <dialog id="plan-dialog" aria-labelledby="plan-title">
+    <form id="plan-form">
+      <div class="dialog-heading">
+        <h2 id="plan-title">New study plan</h2>
+        <button class="icon-button" type="button" data-action="close-dialog" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+      <p>Choose a continent and how long you’ll study it.</p>
+      <label for="plan-region">Continent</label>
+      <select id="plan-region" name="region" required autofocus>
+        <option value="africa">Africa</option>
+        <option value="asia">Asia</option>
+        <option value="europe">Europe</option>
+        <option value="north-america">North America</option>
+        <option value="south-america">South America</option>
+        <option value="oceania">Oceania</option>
+      </select>
+      <label for="plan-days">Number of days</label>
+      <input id="plan-days" name="days" type="number" value="14" min="1" max="365" step="1" required inputmode="numeric">
+      <div id="plan-preview" class="plan-preview" aria-live="polite"></div>
+      <div class="dialog-actions">
+        <button class="button button-outline" type="button" data-action="close-dialog">Cancel</button>
+        <button class="button button-primary" type="submit">Create plan</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

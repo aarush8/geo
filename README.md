@@ -1,0 +1,44 @@
+# Meridian
+
+Meridian is a local geography trainer for learning to identify countries on a map.
+
+## Run locally
+
+Use Node.js 18 or later. From this directory run:
+
+```sh
+npm start
+```
+
+Open [http://127.0.0.1:4173](http://127.0.0.1:4173). The app uses bundled maps and fonts and requires no package install or internet connection. Plans, country progress, and the current practice session are saved in browser storage. Use the same browser profile and address when reopening Meridian. Clearing the browser’s site data clears that saved progress.
+
+## Practice and plans
+
+Start daily practice from **Today**, or open **Continents** to study a single deck. You’ll review countries that are due, see the names and locations of new countries, then recall their names from the map. A small, unambiguous typo counts as correct. A missed answer shows the correct name and gets one retry in the same session.
+
+Drag the practice map to pan. Use the map buttons, mouse wheel, or a two-finger pinch to zoom. With the map focused, use the arrow keys to pan, + and − to zoom, and 0 to reset.
+
+Choose **New plan** to set a continent and a duration of 1–365 days. Meridian distributes still-unseen countries across the introduction days and sets aside up to three final days for review on longer plans. The schedule shows how many countries are introduced each day. Missed introductions carry forward, and spaced reviews continue after the target date. The date is a coverage target, and retention builds over subsequent reviews.
+
+The six decks contain 193 UN member states plus Palestine and Vatican City. Continent assignments use UN M49 groupings, with Central America and the Caribbean in the North America deck. The maps use Natural Earth’s default boundary data and practice views focus on the main country area. [UN M49](https://unstats.un.org/unsd/methodology/m49/overview/) · [Natural Earth](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-admin-0-countries/)
+
+## Publish on GitHub Pages
+
+From this directory, create and push a public project repository named `geo` under the same GitHub account as Memos.
+
+```sh
+git init -b main
+git add .
+git commit -m "Add Meridian geography trainer"
+gh repo create aarush8/geo --public --source=. --remote=origin --push
+```
+
+Open the new repository’s **Settings → Pages**, set **Source** to **GitHub Actions**, then run **Deploy to GitHub Pages** from the **Actions** tab. Later pushes to `main` deploy automatically. The workflow publishes the HTML, JavaScript, CSS, maps, and fonts. [GitHub Pages publishing sources](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
+
+The existing custom domain on `aarush8.github.io` gives the new project the address `https://aarushassudani.xyz/geo/`. Leave the new repository’s **Custom domain** field blank to inherit that domain. The hosted copy starts with its own browser-saved progress because it uses a different origin from localhost. [Custom domains across project sites](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/about-custom-domains-and-github-pages#using-a-custom-domain-across-multiple-repositories)
+
+## Learning research
+
+- **Spaced practice.** The app schedules successful recalls at increasing intervals and returns missed countries the next day. The 1, 3, 7, 14, 30, and 60-day intervals are Meridian’s defaults. [Cepeda et al., 2006](https://pubmed.ncbi.nlm.nih.gov/16719566/)
+- **Retrieval practice.** The learner types a country name from memory after seeing its location. [Karpicke and Roediger, 2008](https://doi.org/10.1126/science.1152408)
+- **Corrective feedback.** The app displays the correct answer and gives missed countries another retrieval attempt. [Pashler et al., 2005](https://pubmed.ncbi.nlm.nih.gov/15641900/)
