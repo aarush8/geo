@@ -196,7 +196,7 @@ def main(source):
             if rings[0]:
                 simplified.append([ring for ring in rings if ring])
         features.append((code, simplified, region))
-        geography.append([code, coordinate, simplified])
+        geography.append([code, coordinate, simplified, properties["NAME_EN"] or properties["NAME"]])
         if code in country_regions:
             name, *aliases = NAMES.get(code, (properties["NAME_EN"],))
             catalog.append({

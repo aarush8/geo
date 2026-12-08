@@ -18,6 +18,8 @@ Start daily practice from **Today**, or open **Continents** to study a single de
 
 Drag the practice map to pan. Use the map buttons, mouse wheel, or a two-finger pinch to zoom. With the map focused, use the arrow keys to pan, + and − to zoom, and 0 to reset.
 
+Open **Explore** to use the map outside a practice session. Click or tap a country to show its name for four seconds. Right-click to pin its label, or use **Pin label** after selecting it. Use **Find** to zoom to a country by name and select a pinned name to return to it. Pins stay saved in this browser until you choose **Clear all**.
+
 Choose **New plan** to study a continent or **All continents** over 1–365 days. Meridian distributes still-unseen countries across the introduction days and sets aside up to three final days for review on longer plans. Plans share country progress, and missed introductions carry forward. The target date is for coverage, and retention builds over subsequent reviews.
 
 A one-day plan introduces up to 12 countries per block. After the first recall, it offers another recall about 20 minutes later and a second review about two hours after that when time allows. Start early to leave time for both reviews. The intraday reviews complement the usual next-day review. The block size and intervals are Meridian’s defaults, informed by research showing that the timing of retrieval affects near-term and later recall. [Karpicke and Roediger, 2007](https://pubmed.ncbi.nlm.nih.gov/17576148/)

@@ -347,6 +347,20 @@ progress::-moz-progress-bar { background: #5d896d; }
 .map-button:enabled:hover { background: var(--green-light); }
 .map-button:focus-visible { outline-offset: -2px; }
 .map-button .icon { width: 17px; height: 17px; }
+.explore-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; }
+.explore-search { display: flex; flex: 1 1 260px; gap: 7px; max-width: 345px; }
+.explore-search input { min-width: 0; flex: 1; }
+.explore-message { margin: 0; padding: 0 14px 10px; color: var(--muted); font-size: 14px; }
+.explore-map { min-height: clamp(255px, 66vw, 530px); border-block: 1px solid var(--line-quiet); }
+.explore-map .map-canvas { height: clamp(255px, 66vw, 530px); }
+.explore-labels { position: absolute; inset: 0; pointer-events: none; }
+.explore-label { position: absolute; top: 0; left: 0; max-width: min(240px, 80%); padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 630; line-height: 1.35; }
+.explore-label.is-pinned { border-color: var(--green); background: var(--green); color: white; }
+.explore-pins { padding: 13px 14px; }
+.explore-pins h2 { margin: 0 0 7px; font-size: 15px; line-height: 1.3; }
+.explore-pins ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.pinned-place { padding: 5px 9px; border: 1px solid var(--line); border-radius: 4px; background: var(--green-light); color: var(--green); font-size: 13px; }
+.pinned-place:hover { background: var(--green-soft); }
 .map-failure { text-align: center; }
 .map-failure p { margin-bottom: 7px; }
 .exercise-controls { min-height: 110px; padding: 19px 24px 22px; }
@@ -387,8 +401,8 @@ input::placeholder { color: var(--muted); }
   .sidebar { position: static; height: auto; padding: 13px var(--gutter) 0; border-right: 0; border-bottom: 1px solid var(--line); }
   .brand { margin: 0; gap: 8px; font-size: 21px; }
   .brand img { width: 28px; height: 28px; }
-  .navigation { flex: none; flex-direction: row; gap: 2px 5px; margin-top: 9px; flex-wrap: wrap; }
-  .navigation a { min-height: 37px; gap: 5px; padding: 6px 8px; margin-bottom: 4px; font-size: 13px; }
+  .navigation { flex: none; flex-direction: row; gap: 2px 3px; margin-top: 9px; flex-wrap: wrap; }
+  .navigation a { min-height: 37px; gap: 5px; padding: 6px; margin-bottom: 4px; font-size: 13px; }
   .navigation .icon { width: 15px; height: 15px; }
   .navigation .method-link { margin-top: 0; }
   .storage-status { display: none; }

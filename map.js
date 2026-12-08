@@ -38,9 +38,9 @@ export function getGeography() {
       return response.json()
     })
     .then(data => {
-      const features = new Map(data.map(([id, coordinates, polygons]) => [
+      const features = new Map(data.map(([id, coordinates, polygons, name]) => [
         id, {
-          coordinates,
+          coordinates, name,
           polygons: polygons.map(rings => {
             const path = polygonPath(rings)
             return {
@@ -116,13 +116,25 @@ function comparisonFrame(target, wrong) {
 export function paintMap(container, geography, country, showName, view, guess, onActivity) {
   const target = mapCountry(geography, country)
   const wrong = guess && mapCountry(geography, guess)
-  const comparison = wrong && comparisonFrame(target, wrong)
-  const aspect = Math.max(0.42, Math.cos((comparison?.latitude ?? target.latitude) * Math.PI / 180))
-  const worldWidth = 360 * aspect
   const viewKey = guess ? `${country.id}:${guess.id}` : country.id
   let description = 'Map with one country highlighted in dark green'
   if (guess) description = `Map showing ${country.name} in green and ${guess.name} in red`
   else if (showName) description = `Map highlighting ${country.name}`
+  createMap(container, geography, { target, wrong, description, view, viewKey, onActivity })
+}
+
+export function paintExploreMap(container, geography, { onPick, onFrame, onActivity }) {
+  return createMap(container, geography, {
+    description: 'World map with country borders',
+    view: {}, viewKey: 'explore', onPick, onFrame, onActivity,
+  })
+}
+
+function createMap(container, geography, { target, wrong, description, view, viewKey, onActivity, onPick, onFrame }) {
+  const exploring = !target
+  const comparison = wrong && comparisonFrame(target, wrong)
+  const aspect = exploring ? 0.86 : Math.max(0.42, Math.cos((comparison?.latitude ?? target.latitude) * Math.PI / 180))
+  const worldWidth = 360 * aspect
 
   container.innerHTML = `
     <canvas class="map-canvas" role="img" aria-describedby="map-help" tabindex="0"></canvas>
@@ -143,12 +155,12 @@ export function paintMap(container, geography, country, showName, view, guess, o
   const highlight = style.getPropertyValue('--map-highlight').trim()
   const outline = style.getPropertyValue('--map-outline').trim()
   const wrongColor = style.getPropertyValue('--map-wrong').trim()
-  const layers = [{ area: target, color: highlight }]
+  let layers = target ? [{ area: target, color: highlight }] : []
   if (wrong) layers.unshift({ area: wrong, color: wrongColor })
   const controls = container.querySelector('.map-tools')
   const zoomIn = controls.querySelector('[data-map-action="in"]')
   const zoomOut = controls.querySelector('[data-map-action="out"]')
-  const maxZoom = 8
+  const maxZoom = exploring ? 64 : 8
   let width, height, baseHeight, minZoom, initial
   let frame
   let hasDrawn = false
@@ -178,8 +190,8 @@ export function paintMap(container, geography, country, showName, view, guess, o
     const south = (originY - height) / scaleY
     const north = originY / scaleY
     const viewport = { west, east, south, north, scaleX, scaleY }
-    const firstWrap = Math.floor((west + 180) / 360)
-    const lastWrap = Math.floor((east + 180) / 360)
+    const firstWrap = exploring ? 0 : Math.floor((west + 180) / 360)
+    const lastWrap = exploring ? 0 : Math.floor((east + 180) / 360)
     const overview = scaleY < 7
 
     context.resetTransform()
@@ -217,6 +229,7 @@ export function paintMap(container, geography, country, showName, view, guess, o
 
     zoomIn.disabled = view.zoom >= maxZoom
     zoomOut.disabled = view.zoom <= minZoom
+    onFrame?.({ width, height, scaleX, scaleY, originX, originY })
     if (!hasDrawn) {
       hasDrawn = true
       report('ready')
@@ -226,7 +239,12 @@ export function paintMap(container, geography, country, showName, view, guess, o
   function update() {
     const verticalLimit = Math.max(0, 90 - baseHeight / view.zoom / 2)
     view.y = Math.max(-verticalLimit, Math.min(verticalLimit, view.y))
-    view.x -= worldWidth * Math.floor((view.x + worldWidth / 2) / worldWidth)
+    if (exploring) {
+      const horizontalLimit = Math.max(0, (worldWidth - baseHeight * width / (height * view.zoom)) / 2)
+      view.x = Math.max(-horizontalLimit, Math.min(horizontalLimit, view.x))
+    } else {
+      view.x -= worldWidth * Math.floor((view.x + worldWidth / 2) / worldWidth)
+    }
     frame ??= requestAnimationFrame(draw)
   }
 
@@ -235,16 +253,21 @@ export function paintMap(container, geography, country, showName, view, guess, o
     height = canvas.clientHeight
     if (!width || !height) return
     const ratio = width / height
-    baseHeight = 2 * Math.max(10, target.extentY * 1.48, target.extentX * aspect / ratio * 1.48)
-    minZoom = Math.min(1, Math.max(baseHeight * ratio / worldWidth, baseHeight / 180))
+    if (exploring) {
+      baseHeight = 1.025 * Math.max(180, worldWidth / ratio)
+      minZoom = 1
+      initial = { x: 0, y: 0, zoom: 1 }
+    } else {
+      baseHeight = 2 * Math.max(10, target.extentY * 1.48, target.extentX * aspect / ratio * 1.48)
+      minZoom = Math.min(1, Math.max(baseHeight * ratio / worldWidth, baseHeight / 180))
+      initial = { x: target.longitude * aspect, y: -target.latitude, zoom: 1 }
+    }
     if (comparison) {
       const fitHeight = Math.min(180, 1.16 * Math.max(comparison.height, comparison.width * aspect / ratio))
       minZoom = Math.min(minZoom, baseHeight / Math.min(180, fitHeight * 1.14))
       initial = {
         x: comparison.longitude * aspect, y: -comparison.latitude, zoom: Math.min(1, baseHeight / fitHeight),
       }
-    } else {
-      initial = { x: target.longitude * aspect, y: -target.latitude, zoom: 1 }
     }
     if (view.country !== viewKey) Object.assign(view, { ...initial, country: viewKey })
     view.zoom = Math.max(minZoom, view.zoom)
@@ -268,8 +291,32 @@ export function paintMap(container, geography, country, showName, view, guess, o
     update()
   }
 
+  function pick(event, pin) {
+    const units = baseHeight / (height * view.zoom)
+    const longitude = (view.x + (event.offsetX - width / 2) * units) / aspect
+    const latitude = -view.y - (event.offsetY - height / 2) * units
+    if (Math.abs(longitude) > 180 || Math.abs(latitude) > 90) return
+    context.save()
+    context.resetTransform()
+    try {
+      for (const [id, feature] of geography.features) {
+        const found = feature.polygons.some(({ box: [west, south, east, north], path }) =>
+          longitude >= west && longitude <= east && latitude >= south && latitude <= north &&
+          context.isPointInPath(path, longitude, -latitude, 'evenodd'))
+        if (found) {
+          onPick({ id, longitude, latitude }, pin)
+          break
+        }
+      }
+    } finally {
+      context.restore()
+    }
+  }
+
   const pointers = new Map()
   let gestureStart
+  let tapStart
+  let moved = false
   let pinched = false
   let wheelTimer
   let wheelEvents = 0
@@ -286,20 +333,36 @@ export function paintMap(container, geography, country, showName, view, guess, o
     if (event.button !== 0 || pointers.size >= 2) return
     if (!pointers.size) {
       gestureStart = performance.now()
+      tapStart = { x: event.offsetX, y: event.offsetY }
+      moved = false
       report('gesture_started', { pointerType: event.pointerType })
-    } else pinched = true
+    } else {
+      pinched = true
+      moved = true
+    }
     pointers.set(event.pointerId, { x: event.offsetX, y: event.offsetY })
     canvas.setPointerCapture(event.pointerId)
     canvas.classList.add('is-panning')
   })
   canvas.addEventListener('pointermove', event => {
     if (!pointers.has(event.pointerId)) return
+    if (onPick && !moved) moved = Math.hypot(event.offsetX - tapStart.x, event.offsetY - tapStart.y) > 5
     const before = gesture()
     pointers.set(event.pointerId, { x: event.offsetX, y: event.offsetY })
     const after = gesture()
     const factor = before.distance > 0 && after.distance > 0 ? after.distance / before.distance : 1
     zoomBy(factor, before.center, after.center)
   })
+  if (onPick) {
+    canvas.addEventListener('pointerup', event => {
+      if (event.button === 0 && pointers.has(event.pointerId) && !moved &&
+          Math.hypot(event.offsetX - tapStart.x, event.offsetY - tapStart.y) <= 5) pick(event, false)
+    })
+    canvas.addEventListener('contextmenu', event => {
+      event.preventDefault()
+      if (event.pointerType !== 'touch' && event.button === 2) pick(event, true)
+    })
+  }
   canvas.addEventListener('lostpointercapture', event => {
     if (!pointers.has(event.pointerId)) return
     pointers.delete(event.pointerId)
@@ -356,4 +419,22 @@ export function paintMap(container, geography, country, showName, view, guess, o
   })
   observer.observe(canvas)
   resize()
+
+  if (exploring) {
+    return {
+      highlight(ids) {
+        layers = ids.map(id => ({ area: mapCountry(geography, { id }), color: highlight }))
+        update()
+      },
+      center(place) {
+        const area = mapCountry(geography, place)
+        const longitude = place.longitude ?? area.longitude
+        const latitude = place.latitude ?? area.latitude
+        const visibleHeight = 3 * Math.max(1, area.extentY, area.extentX * aspect * height / width)
+        Object.assign(view, { x: longitude * aspect, y: -latitude, zoom: Math.max(1, Math.min(maxZoom, baseHeight / visibleHeight)) })
+        update()
+        return { id: place.id, longitude, latitude }
+      },
+    }
+  }
 }

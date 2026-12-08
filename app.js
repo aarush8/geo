@@ -4,6 +4,7 @@ import {
   introduce, recall, gradeAnswer, oneDayBlockSize, nextSameDayReview,
 } from './study.js'
 import { getGeography, paintMap } from './map.js'
+import { mountExplore } from './explore.js'
 import {
   countActivity, logActivity, logPromptActivity, noteAnswerEdit, noteMapReady, readActivity, showPrompt,
 } from './activity.js'
@@ -20,6 +21,7 @@ let focusReturn
 let practiceView = {}
 let reviewTimer
 let lastRoute
+let explorer
 
 const icon = (name, className = '') => `<svg class="icon ${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`
 const silhouette = id => `<svg class="silhouette" aria-hidden="true"><use href="assets/continents.svg#${id}"/></svg>`
@@ -60,7 +62,7 @@ function save() {
 
 function readRoute() {
   const [route, id] = (location.hash.slice(1) || 'today').split('/')
-  return ['today', 'continents', 'plans', 'method', 'practice', 'data'].includes(route)
+  return ['today', 'continents', 'plans', 'method', 'practice', 'data', 'explore'].includes(route)
     ? [route, regionById.has(id) || (route === 'plans' && id === 'world') ? id : undefined] : ['today']
 }
 
@@ -299,6 +301,18 @@ function renderData() {
   })
 }
 
+function renderExplore() {
+  const pins = state.explorePins ?? []
+  if (explorer) {
+    explorer.syncPins(pins)
+    return
+  }
+  explorer = mountExplore(main, pins, saved => {
+    state.explorePins = saved
+    save()
+  })
+}
+
 async function exportData(button) {
   const status = document.querySelector('#activity-status')
   status.textContent = 'Preparing download…'
@@ -446,6 +460,7 @@ function render(focus = false) {
     lastRoute = routeKey
   }
   if (route !== 'practice') showPrompt(null, 'left_practice')
+  if (route !== 'explore') explorer = undefined
   const scope = state.session?.scope
   const nav = route === 'practice' ? (scope === 'world' ? 'plans' : scope ? 'continents' : 'today') : route
   for (const link of document.querySelectorAll('[data-nav]')) {
@@ -457,7 +472,7 @@ function render(focus = false) {
   main.dataset.page = route
   const views = {
     today: renderToday, continents: renderContinents, plans: renderPlans,
-    method: renderMethod, practice: renderPractice, data: renderData,
+    method: renderMethod, practice: renderPractice, data: renderData, explore: renderExplore,
   }
   views[route](id)
   clearTimeout(reviewTimer)
