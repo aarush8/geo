@@ -3,6 +3,7 @@ import { features as featureCatalog } from './feature-catalog.js'
 
 let mapPromise
 let featureMapPromise
+let exploreMapPromise
 const featureMetadata = new Map(featureCatalog.map(feature => [feature.id, feature]))
 const marineLayers = ['oceans', 'seas']
 const overlayLayers = [...marineLayers, 'lakes', 'states']
@@ -45,9 +46,10 @@ function readGeography(file) {
       return response.json()
     })
     .then(data => {
-      const features = new Map(data.map(([id, coordinates, polygons, name]) => [
+      const features = new Map(data.map(([id, coordinates, polygons, name, countryId, displayParent]) => [
         id, {
           coordinates, name: featureMetadata.get(id)?.name ?? name,
+          countryId: countryId === id ? undefined : countryId, displayParent,
           category: featureMetadata.get(id)?.category ?? 'countries',
           polygons: polygons.map(rings => {
             const path = polygonPath(rings)
@@ -86,6 +88,29 @@ export function getGeography(includeFeatures = false) {
       throw error
     })
   return featureMapPromise
+}
+
+export function getExploreGeography() {
+  exploreMapPromise ??= Promise.all([getGeography(true), readGeography('./assets/map-units.json')])
+    .then(([geography, units]) => {
+      const unitsByCountry = new Map()
+      for (const entry of units) {
+        const parent = entry[1].countryId
+        if (!parent) continue
+        if (!unitsByCountry.has(parent)) unitsByCountry.set(parent, [])
+        unitsByCountry.get(parent).push(entry)
+      }
+      const remaining = [...geography.features].filter(([id]) => !units.has(id))
+      const features = new Map([...units, ...remaining])
+      const land = remaining.filter(([id, feature]) => feature.category === 'countries' && !unitsByCountry.has(id))
+      const polygons = [...land, ...units].flatMap(([, feature]) => feature.polygons)
+      return { ...geography, polygons, features, unitsByCountry, units }
+    })
+    .catch(error => {
+      exploreMapPromise = undefined
+      throw error
+    })
+  return exploreMapPromise
 }
 
 const focus = {
@@ -160,7 +185,7 @@ export function paintMap(container, geography, country, showName, view, guess, o
 
 export function paintExploreMap(container, geography, { onPick, onFrame, onActivity, layers }) {
   return createMap(container, geography, {
-    description: 'World map with country borders',
+    description: 'World map with country and regional borders',
     view: {}, viewKey: 'explore', onPick, onFrame, onActivity, initialLayers: layers,
   })
 }
@@ -387,6 +412,12 @@ function createMap(container, geography, { target, wrong, description, view, vie
     update()
   }
 
+  function hasPoint(feature, longitude, latitude) {
+    return feature.polygons.some(({ box: [west, south, east, north], path }) =>
+      longitude >= west && longitude <= east && latitude >= south && latitude <= north &&
+      context.isPointInPath(path, longitude, -latitude, 'evenodd'))
+  }
+
   function pick(event, pin) {
     const units = baseHeight / (height * view.zoom)
     const longitude = (view.x + (event.offsetX - width / 2) * units) / aspect
@@ -396,9 +427,7 @@ function createMap(container, geography, { target, wrong, description, view, vie
     context.resetTransform()
     try {
       const hit = category => (byLayer[category] ?? []).find(([, feature]) =>
-        feature.polygons.some(({ box: [west, south, east, north], path }) =>
-          longitude >= west && longitude <= east && latitude >= south && latitude <= north &&
-          context.isPointInPath(path, longitude, -latitude, 'evenodd')))
+        hasPoint(feature, longitude, latitude))
       for (const category of ['lakes', 'states', 'countries', 'seas', 'oceans']) {
         if (category === 'countries' && !enabled.has(category)) {
           if (hit(category)) return
@@ -534,6 +563,20 @@ function createMap(container, geography, { target, wrong, description, view, vie
         })
         update()
       },
+      resolvePin(place) {
+        const candidates = geography.unitsByCountry.get(place.id)
+        if (!candidates || place.wholeCountry) return place
+        context.save()
+        context.resetTransform()
+        try {
+          for (const [id, unit] of candidates) {
+            if (hasPoint(unit, place.longitude, place.latitude)) return { ...place, id }
+          }
+          return place
+        } finally {
+          context.restore()
+        }
+      },
       setLayers(selected) {
         enabled = new Set(selected)
         update()
@@ -545,7 +588,8 @@ function createMap(container, geography, { target, wrong, description, view, vie
         const visibleHeight = 3 * Math.max(1, area.extentY, area.extentX * aspect * height / width)
         Object.assign(view, { x: longitude * aspect, y: -latitude, zoom: Math.max(1, Math.min(maxZoom, baseHeight / visibleHeight)) })
         update()
-        return { id: place.id, longitude, latitude }
+        const wholeCountry = geography.unitsByCountry.has(place.id) && !geography.units.has(place.id)
+        return { id: place.id, longitude, latitude, ...(wholeCountry ? { wholeCountry } : {}) }
       },
     }
   }

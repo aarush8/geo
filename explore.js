@@ -1,4 +1,4 @@
-import { getGeography, paintExploreMap } from './map.js'
+import { getExploreGeography, paintExploreMap } from './map.js'
 import { featureDecks, placeById } from './study.js'
 import { logActivity } from './activity.js'
 
@@ -108,8 +108,8 @@ export function mountExplore(main, settings, saveSettings) {
     if (!map) return
 
     datalist.replaceChildren()
-    const sorted = [...places].filter(([id]) => isVisible(id))
-      .map(([, place]) => place.name).sort((a, b) => a.localeCompare(b))
+    const sorted = [...new Set([...places].filter(([id]) => isVisible(id))
+      .map(([, place]) => place.name))].sort((a, b) => a.localeCompare(b))
     for (const name of sorted) {
       const option = document.createElement('option')
       option.value = name
@@ -130,7 +130,7 @@ export function mountExplore(main, settings, saveSettings) {
       element.className = 'explore-label'
       element.dataset.country = place.id
       element.classList.toggle('is-pinned', pins.has(place.id))
-      element.textContent = places.get(place.id).name
+      element.textContent = places.get(place.id).label
       overlay.append(element)
       labels.push({ element, place })
     }
@@ -148,7 +148,7 @@ export function mountExplore(main, settings, saveSettings) {
       button.type = 'button'
       button.className = 'pinned-place'
       button.dataset.place = place.id
-      button.textContent = places.get(place.id).name
+      button.textContent = places.get(place.id).label
       button.title = `Center on ${button.textContent}`
       row.append(button)
       pinsList.append(row)
@@ -163,9 +163,10 @@ export function mountExplore(main, settings, saveSettings) {
   }
 
   function logPlace(type, { id, longitude, latitude }, source) {
-    const category = places.get(id).category
+    const { category, countryId } = places.get(id)
     logActivity(type, {
-      [category === 'countries' ? 'countryId' : 'featureId']: id,
+      [category === 'countries' ? 'countryId' : 'featureId']: countryId ?? id,
+      ...(countryId ? { mapUnitId: id } : {}),
       category, longitude, latitude, source,
     })
   }
@@ -178,14 +179,14 @@ export function mountExplore(main, settings, saveSettings) {
       recordPins()
       logPlace('explore_label_pinned', place, source)
     }
-    announcement.textContent = `${places.get(place.id).name} pinned.`
+    announcement.textContent = `${places.get(place.id).label} pinned.`
     refreshPins()
   }
 
   function reveal(place, source) {
     clearTimeout(hideTimer)
     selected = place
-    announcement.textContent = places.get(place.id).name
+    announcement.textContent = places.get(place.id).label
     logPlace('explore_country_revealed', place, source)
     refreshLabels()
     hideTimer = setTimeout(() => {
@@ -195,19 +196,26 @@ export function mountExplore(main, settings, saveSettings) {
   }
 
   function sync(saved, selectedLayers) {
-    pins = new Map(saved.filter(place => !map || places.has(place.id)).map(place => [place.id, place]))
+    const resolved = map ? saved.map(place => map.resolvePin(place)) : saved
+    pins = new Map(resolved.filter(place => !map || places.has(place.id)).map(place => [place.id, place]))
+    if (resolved.some((place, index) => place.id !== saved[index].id)) recordPins()
     enabledLayers = new Set(layers.filter(({ id }) => selectedLayers.includes(id)).map(({ id }) => id))
     refreshLayers()
   }
 
   function load() {
     container.innerHTML = '<span class="muted">Loading map…</span>'
-    getGeography(true).then(geography => {
+    getExploreGeography().then(geography => {
       if (!container.isConnected) return
       places = new Map([...geography.features].map(([id, feature]) => {
         const place = placeById.get(id)
         const name = place?.name ?? feature.name ?? id
-        return [id, { name, category: feature.category, names: [name, ...(place?.aliases ?? [])].map(fold) }]
+        const parent = placeById.get(feature.countryId)?.name ?? geography.features.get(feature.countryId)?.name
+        const label = feature.displayParent && parent ? `${name} (${parent})` : name
+        return [id, {
+          name, label, category: feature.category, countryId: feature.countryId,
+          names: [name, label, ...(place?.aliases ?? [])].map(fold),
+        }]
       }))
       map = paintExploreMap(container, geography, {
         layers: enabledLayers,
@@ -235,7 +243,11 @@ export function mountExplore(main, settings, saveSettings) {
     if (!map) return
     const query = fold(input.value)
     const entries = [...places].filter(([id]) => isVisible(id))
-    const exact = entries.filter(([, place]) => place.names.includes(query))
+    let exact = entries.filter(([, place]) => place.names.includes(query))
+    if (exact.length === 2 && exact.some(([, place]) => place.countryId === 'USA') &&
+        exact.some(([, place]) => place.category === 'states')) {
+      exact = exact.filter(([, place]) => place.category === 'states')
+    }
     const matches = exact.length ? exact : query ? entries.filter(([, place]) =>
       place.names.some(name => name.startsWith(query))) : []
     if (matches.length !== 1) {
@@ -267,7 +279,9 @@ export function mountExplore(main, settings, saveSettings) {
     clearTimeout(hideTimer)
     selected = null
     logActivity('explore_labels_cleared', {
-      countryIds: [...pins.keys()].filter(id => places.get(id).category === 'countries'),
+      countryIds: [...new Set([...pins.keys()].filter(id => places.get(id).category === 'countries')
+        .map(id => places.get(id).countryId ?? id))],
+      mapUnitIds: [...pins.keys()].filter(id => places.get(id).countryId),
       featureIds: [...pins.keys()].filter(id => places.get(id).category !== 'countries'),
     })
     pins.clear()

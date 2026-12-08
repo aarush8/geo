@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   beginSession, countriesByRegion, countryById, dayNumber, introduce, makePlan, newState,
-  nextSameDayReview, oneDayBlockSize, queueFor, recall, savePlan,
+  nextReview, nextSameDayReview, oneDayBlockSize, planDeferral, planQuota, queueFor, recall, savePlan,
 } from '../study.js'
 
 const morning = new Date(2026, 5, 1, 9).getTime()
@@ -87,4 +87,48 @@ test('a late-night block falls through to the ordinary next-day review', () => {
   finishBlock(state, late)
   assert.equal(nextSameDayReview(state, 'oceania', today, late), null)
   assert.deepEqual(queueFor(state, 'oceania', today + 1, late + 20 * minute).due, ['AUS'])
+})
+
+test('deferred countries unlock after all priority countries reach the retained stage', () => {
+  const state = newState()
+  for (const { id } of countriesByRegion.get('oceania')) {
+    if (id !== 'NZL') state.cards[id] = { introduced: today - 8, due: today + 7, stage: 3 }
+  }
+  state.cards.AUS = { introduced: today - 4, due: today + 1, stage: 2 }
+  state.cards.FJI = { introduced: today - 4, due: today, stage: 1 }
+  const plan = makePlan(state, 'oceania', 1, today, ['NZL', 'FJI', 'USA'])
+  savePlan(state, 'oceania', plan, today)
+
+  assert.equal(planQuota(plan, today), 0)
+  assert.equal(planDeferral(state, 'oceania'), 1)
+  assert.deepEqual(queueFor(state, 'oceania', today, morning).fresh, [])
+  assert.deepEqual(queueFor(state, 'oceania', today, morning).due, [])
+  assert.equal(nextReview(state, 'oceania', today), today + 1)
+  assert.ok(!queueFor(state, undefined, today, morning).fresh.includes('NZL'))
+
+  const later = today + 1
+  state.session = beginSession('oceania', queueFor(state, 'oceania', later, morning))
+  assert.equal(state.session.steps[0].id, 'AUS')
+  recall(state, { grade: 'correct' }, later, morning)
+  assert.equal(plan.deferredUnlocked, true)
+  assert.equal(planDeferral(state, 'oceania'), 0)
+  const reopened = JSON.parse(JSON.stringify(state))
+  reopened.cards.AUS.stage = 0
+  assert.deepEqual(queueFor(reopened, 'oceania', later, morning).fresh, ['NZL'])
+  assert.ok(queueFor(reopened, 'oceania', later, morning).due.includes('FJI'))
+})
+
+test('editing a world plan removes held countries from an in-progress continent session', () => {
+  const state = newState()
+  savePlan(state, 'world', makePlan(state, 'world', 1, today), today)
+  state.cards.AUS = { introduced: today - 4, due: today, stage: 1 }
+  state.session = beginSession('oceania', queueFor(state, 'oceania', today, morning))
+  assert.ok(state.session.steps.some(step => step.id === 'AUS'))
+  assert.ok(state.session.steps.some(step => step.id === 'NZL'))
+
+  savePlan(state, 'world', makePlan(state, 'world', 1, today + 1, ['AUS', 'NZL']), today + 1)
+  assert.equal(state.plans.world.start, today)
+  assert.ok(state.session.steps.every(step => !['AUS', 'NZL'].includes(step.id)))
+  assert.equal(state.session.reviewCount, 0)
+  assert.ok(state.session.steps.length > 0)
 })

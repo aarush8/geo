@@ -1,3 +1,4 @@
+from collections import defaultdict
 import json
 import math
 import sys
@@ -172,31 +173,76 @@ def write_visuals(features):
     (ROOT / "assets/continents.svg").write_text("\n".join(sheet) + "\n")
 
 
-def main(source):
+def simplify_geometry(geometry):
+    polygons = geometry["coordinates"]
+    if geometry["type"] == "Polygon":
+        polygons = [polygons]
+    simplified = []
+    for polygon in polygons:
+        rings = [simplify_ring(ring, 0.065) for ring in polygon]
+        if rings[0]:
+            simplified.append([ring for ring in rings if ring])
+    return simplified
+
+
+ADMIN_CODES = {"PSX": "PSE", "SDS": "SSD"}
+UNIT_NAMES = {
+    "BFR": "Flanders", "BWR": "Wallonia", "BCR": "Brussels-Capital Region",
+    "CCK": "Cocos (Keeling) Islands", "ECG": "Galápagos Islands", "JPK": "Hokkaido",
+    "KNX": "Korean Demilitarized Zone (south)", "KNZ": "Korean Demilitarized Zone (north)",
+    "FSA": "French Southern and Antarctic Lands", "IOD": "Diego Garcia", "RUC": "Crimea",
+    "KOJ": "Jeju Island", "TLP": "Oecusse", "GNA": "Annobón", "PGA": "Spratly Islands",
+}
+DISPLAY_PARENT = {
+    "ATG", "AUS", "BEL", "CHL", "DNK", "ECU", "ESP", "FRA", "GBR", "GEO", "GNQ",
+    "IND", "IOA", "IRQ", "ITA", "JPN", "NLD", "NOR", "NZL", "PNG", "PRT", "SRB",
+    "STP", "TLS", "TTO", "TZA", "USA", "YEM", "ZAF",
+}
+
+
+def write_map_units(source, countries):
+    features = json.loads(Path(source).read_text())["features"]
+    groups = defaultdict(list)
+    for feature in features:
+        groups[feature["properties"]["ADM0_A3"]].append(feature)
+    units = {}
+    for admin, group in groups.items():
+        if len(group) < 2 or admin not in countries:
+            continue
+        country = countries[admin]["properties"]
+        parent = ADMIN_CODES.get(admin, admin)
+        for feature in group:
+            properties = feature["properties"]
+            unit = properties["SU_A3"]
+            name = UNIT_NAMES.get(unit, properties["NAME_EN"] or properties["GEOUNIT"])
+            main_unit = unit == admin or name == country["NAME_EN"]
+            unit_id = parent if main_unit else f"unit-{unit}" if unit in countries else unit
+            anchor = country if main_unit else properties
+            row = units.setdefault(unit_id, [
+                unit_id, [anchor["LABEL_X"], anchor["LABEL_Y"]], [], name, parent,
+                not main_unit and parent in DISPLAY_PARENT,
+            ])
+            assert row[4] == parent
+            row[2].extend(simplify_geometry(feature["geometry"]))
+    (ROOT / "assets/map-units.json").write_text(json.dumps(list(units.values()), ensure_ascii=False, separators=(",", ":")))
+
+
+def main(source, units_source=None):
     natural_earth = json.loads(Path(source).read_text())["features"]
     country_regions = {
         code: region for region, (_, codes) in CONTINENTS.items() for code in codes.split()
     }
     by_code = {f["properties"]["ADM0_A3"]: f for f in natural_earth}
     assert len(country_regions) == 195
-    overrides = {"PSX": "PSE", "SDS": "SSD"}
     geography, catalog, features = [], [], []
     for data_code, feature in by_code.items():
-        code = overrides.get(data_code, data_code)
+        code = ADMIN_CODES.get(data_code, data_code)
         properties = feature["properties"]
         region = country_regions.get(code, properties["CONTINENT"].lower().replace(" ", "-"))
         coordinate = [properties["LABEL_X"], properties["LABEL_Y"]]
-        geometry = feature["geometry"]
-        polygons = geometry["coordinates"]
-        if geometry["type"] == "Polygon":
-            polygons = [polygons]
-        simplified = []
-        for polygon in polygons:
-            rings = [simplify_ring(ring, 0.065) for ring in polygon]
-            if rings[0]:
-                simplified.append([ring for ring in rings if ring])
+        simplified = simplify_geometry(feature["geometry"])
         features.append((code, simplified, region))
-        geography.append([code, coordinate, simplified, properties["NAME_EN"] or properties["NAME"]])
+        geography.append([code, coordinate, simplified, UNIT_NAMES.get(code, properties["NAME_EN"] or properties["NAME"])])
         if code in country_regions:
             name, *aliases = NAMES.get(code, (properties["NAME_EN"],))
             catalog.append({
@@ -215,7 +261,9 @@ def main(source):
     (ROOT / "catalog.js").write_text(f"export const countries = [\n{deck_text}\n]\n")
     (ROOT / "assets/geography.json").write_text(json.dumps(geography, separators=(",", ":")))
     write_visuals(features)
+    if units_source:
+        write_map_units(units_source, by_code)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(*sys.argv[1:3])

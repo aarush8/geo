@@ -18,13 +18,17 @@ Start daily practice from **Today**, or open **Continents** to study a single de
 
 Drag the practice map to pan. Use the map buttons, mouse wheel, or a two-finger pinch to zoom. With the map focused, use the arrow keys to pan, + and − to zoom, and 0 to reset. Drag the grip below the map to resize it. Double-click the grip or press Home on it to reset the height.
 
-Open **Explore** to use the map outside a practice session. Click or tap a country to show its name briefly. Right-click to pin its label, or use **Pin label** after selecting it. Use **Find** to zoom to a country by name and select a pinned name to return to it. Pins stay saved in this browser until you choose **Clear all**.
+Open **Explore** to use the map outside a practice session. Click or tap a place to show its name briefly. Right-click to pin its label, or use **Pin label** after selecting it. Use **Find** to zoom to a place by name and select a pinned name to return to it. Explore uses Natural Earth’s named geographic subdivisions, including overseas regions such as Martinique and French Guiana. Pins stay saved in this browser until you choose **Clear all**. [Natural Earth map subunits](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-admin-0-details/)
 
 Use **Features** to study the five oceans, 50 U.S. states, or selected seas, gulfs, and major lakes. Each deck has its own review queue and progress. Explore’s layer checkboxes can show any combination of countries, states, oceans, seas and gulfs, and lakes. Search and map selection follow the visible layers. Pins from hidden layers reappear when those layers are enabled again.
+
+Open **Quiz** to test all countries, one continent, or any feature deck. Short quizzes favor places due for review, and full quizzes ask each place once. The score counts first answers, including corrected typos. A skip shows the answer and counts as a miss. Quiz answers update the same cards used by daily practice and study plans. Missed places come up for review sooner, and getting a place right before it is due leaves its next review date in place. You can pause a quiz and resume it later. Quiz activity and scores are included in the raw study data export.
 
 Use the **Focus mode** button on any interactive map to fill the screen with the map and its controls below. Use **Exit focus mode** or Escape to return. On a desktop, typing also takes you straight to the practice answer or Explore search field.
 
 Choose **New plan** to study a continent or **All continents** over 1–365 days. Meridian distributes still-unseen countries across the introduction days and sets aside up to three final days for review on longer plans. Plans share country progress, and missed introductions carry forward. The target date is for coverage, and retention builds over subsequent reviews.
+
+Use **Defer countries** when creating or editing a plan. The target date applies to the priority countries. Deferred countries become available once all the other countries in the plan reach the retained stage in spaced review.
 
 A one-day plan introduces up to 12 countries per block. After the first recall, it offers another recall about 20 minutes later and a second review about two hours after that when time allows. Start early to leave time for both reviews. The intraday reviews complement the usual next-day review. The block size and intervals are Meridian’s defaults, informed by research showing that the timing of retrieval affects near-term and later recall. [Karpicke and Roediger, 2007](https://pubmed.ncbi.nlm.nih.gov/17576148/)
 

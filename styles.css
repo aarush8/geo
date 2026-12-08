@@ -386,6 +386,15 @@ progress::-moz-progress-bar { background: #5d896d; }
 .answer-form input { min-width: 160px; width: min(100%, 300px); }
 .correct-text, .missed-text { color: var(--green); font-weight: 650; font-size: 14px; }
 .missed-text { color: #7c4f37; }
+.quiz-panel { max-width: 520px; }
+.quiz-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; margin-bottom: 16px; }
+.quiz-fields label { display: grid; gap: 5px; font-size: 14px; font-weight: 620; }
+.quiz-fields select { font-weight: 400; }
+.quiz-recent { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--line); }
+.quiz-recent p, .quiz-missed { color: var(--muted); font-size: 14px; }
+.quiz-missed { margin-top: 10px; }
+.quiz-missed summary { cursor: pointer; }
+.quiz-missed ul { margin: 8px 0 0; padding-left: 23px; }
 
 .map-focus-open { overflow: hidden; }
 .page.map-focus {
@@ -423,6 +432,17 @@ dialog p { margin: 4px 0 17px; color: var(--muted); font-size: 14px; }
 dialog label { display: block; margin: 13px 0 5px; font-size: 14px; font-weight: 620; }
 input, select { width: 100%; min-height: 41px; padding: 7px 10px; border: 1px solid #cdd9ce; border-radius: 6px; color: var(--ink); background: var(--surface); }
 input::placeholder { color: var(--muted); }
+.plan-deferral { margin-top: 16px; }
+.plan-deferral summary { cursor: pointer; font-size: 14px; font-weight: 620; }
+.plan-deferral summary span { color: var(--muted); font-weight: 400; }
+.plan-deferral p { margin: 8px 0; }
+.plan-deferral fieldset { max-height: 174px; overflow-y: auto; margin: 6px 0 0; padding: 0 2px; border: 0; }
+.plan-deferral fieldset label { display: flex; align-items: center; gap: 9px; margin: 0; min-height: 32px; font-weight: 400; cursor: pointer; }
+.plan-deferral label[hidden] { display: none; }
+.plan-deferral input[type="checkbox"] { width: 16px; min-height: 0; height: 16px; margin: 0; accent-color: var(--green); }
+@media (pointer: coarse) {
+  .plan-deferral fieldset label { min-height: 44px; }
+}
 .plan-preview { display: grid; gap: 4px; min-height: 74px; margin: 16px 0; padding: 11px 12px; border-radius: 6px; background: var(--green-light); color: var(--muted); font-size: 13px; }
 .plan-preview strong { color: var(--ink); font-size: 14px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }

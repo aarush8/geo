@@ -1,7 +1,8 @@
 import {
   regions, regionById, countryById, countriesByRegion, dayNumber, formatDay,
   newState, pace, makePlan, planQuota, savePlan, progress, queueFor, nextReview, beginSession,
-  introduce, recall, gradeAnswer, oneDayBlockSize, nextSameDayReview,
+  planDeferral, priorityPlanIds,
+  introduce, recall, beginQuiz, quizRecall, gradeAnswer, oneDayBlockSize, nextSameDayReview,
   cardsFor, featureDecks, featureDeckById, featuresByDeck, placeById,
 } from './study.js'
 import { getGeography, paintMap } from './map.js'
@@ -16,6 +17,9 @@ const main = document.querySelector('main')
 const todayTemplate = main.innerHTML
 const dialog = document.querySelector('#plan-dialog')
 const planForm = document.querySelector('#plan-form')
+const planDeferralPicker = document.querySelector('#plan-deferral')
+const planCountryFilter = document.querySelector('#plan-country-filter')
+const planCountryOptions = document.querySelector('#plan-country-options')
 const dateLabel = document.querySelector('#today-date')
 const mapFocus = setupMapFocus(main, enabled => {
   logActivity('map_focus_changed', { enabled, route: main.dataset.page })
@@ -24,6 +28,7 @@ let state = readState()
 let today = dayNumber()
 let focusReturn
 let practiceView = {}
+let quizView = {}
 let reviewTimer
 let lastRoute
 let explorer
@@ -73,6 +78,7 @@ function save() {
 function readRoute() {
   const [route, id] = (location.hash.slice(1) || 'today').split('/')
   if (route === 'features') return [route, featureDeckById.has(id) ? id : undefined]
+  if (route === 'quiz') return [route, id === 'play' ? id : undefined]
   return ['today', 'continents', 'plans', 'method', 'practice', 'data', 'explore'].includes(route)
     ? [route, regionById.has(id) || (route === 'plans' && id === 'world') ? id : undefined] : ['today']
 }
@@ -86,6 +92,10 @@ function activeSession() {
   return state.session?.steps.length ? state.session : null
 }
 
+function currentExercise() {
+  return main.dataset.page === 'quiz' ? state.quiz : state.session
+}
+
 function canResume(session, scope) {
   return session && (scope ? session.scope === scope : !featureDeckById.has(session.scope))
 }
@@ -96,14 +106,17 @@ function identifySession(session, startedAtMs = null) {
 }
 
 function sessionActivity(session) {
+  const counts = session.mode === 'quiz' ? {
+    mode: 'quiz', questionCount: session.questionCount, reviewedCount: Object.keys(session.results).length,
+  } : {
+    newCount: session.newCount, reviewCount: session.reviewCount,
+    reviewedCount: Object.keys(session.recalled).length, retryCount: session.retries,
+  }
   return {
     sessionId: session.id,
     scope: session.scope ?? 'world',
     stepIndex: session.stepIndex,
-    newCount: session.newCount,
-    reviewCount: session.reviewCount,
-    reviewedCount: Object.keys(session.recalled).length,
-    retryCount: session.retries,
+    ...counts,
     remainingSteps: session.steps.length,
     startedAtMs: session.startedAtMs,
   }
@@ -262,9 +275,13 @@ function renderPlans(id) {
     const plan = state.plans[id]
     const queue = queueFor(state, id, today)
     const done = plan.ids.filter(code => state.cards[code]).length
+    const remaining = planDeferral(state, id)
+    const priority = priorityPlanIds(plan)
     const end = plan.start + plan.days - 1
     const timing = today > end
-      ? (done < plan.ids.length ? 'Target date passed. Remaining countries are available now.' : 'All countries in this plan have been introduced.')
+      ? (priority.some(code => !state.cards[code]) ? 'Target date passed. Keep working through your country list.' :
+        remaining ? 'Target date passed. Keep reviewing to unlock deferred countries.' :
+          done < plan.ids.length ? 'Target date passed. Deferred countries are available now.' : 'All countries in this plan have been introduced.')
       : `Day ${Math.max(1, today - plan.start + 1)} of ${plan.days}. Target date ${formatDay(end)}.`
     main.innerHTML = `${back('#plans', 'All study plans')}${heading(name + ' study plan', timing)}
       <section class="plan-panel">
@@ -274,9 +291,14 @@ function renderPlans(id) {
         <span>${done} of ${plan.ids.length} introduced</span></div>
         <div class="button-row">
           ${startButton(id, queue) || `<span class="muted">${emptyQueueCopy(id)}</span>`}
-          ${done < plan.ids.length ? `<button class="button button-outline" type="button" data-action="new-plan" data-region="${id}">Edit plan</button>` : ''}
+          <button class="button button-outline" type="button" data-action="new-plan" data-region="${id}">Edit plan</button>
           <button class="button button-text" type="button" data-action="remove-plan" data-region="${id}">Remove plan</button>
         </div>
+        ${plan.deferredIds?.length ? `<details class="plan-deferral">
+          <summary>${countryCount(plan.deferredIds.length)} deferred</summary>
+          <p class="muted">${remaining ? `Retain ${countryCount(remaining)} more to unlock these.` : 'These countries are now available in practice.'}</p>
+          <p>${plan.deferredIds.map(code => countryById.get(code).name).sort((a, b) => a.localeCompare(b)).join(', ')}</p>
+        </details>` : ''}
       </section>
       <section class="schedule-section">
         <div class="section-heading"><h2>${plan.days === 1 ? 'One-day schedule' : 'Schedule'}</h2><p>Missed countries carry forward. Reviews continue after the target date.</p></div>
@@ -289,7 +311,9 @@ function renderPlans(id) {
       const done = plan.ids.filter(code => state.cards[code]).length
       return `<a href="#plans/${region}" class="plan-summary-row">
         <strong>${planName(region)}</strong><span>${done} of ${plan.ids.length} introduced</span>${icon('chevron')}</a>`
-    }).join('')}</div>`
+    }).join('')}</div><div class="active-plans-section">
+      <button class="button button-outline" type="button" data-action="new-plan">${icon('plus')}New plan</button>
+    </div>`
     : `<section class="empty-panel">
       <h2>No study plans yet</h2>
       <p>Meridian will portion out new countries each day and schedule reviews as you go.</p>
@@ -403,9 +427,8 @@ async function exportData(button) {
   }
 }
 
-function loadPracticeMap(country, showName, guess) {
+function loadPracticeMap(country, showName, guess, view) {
   const element = document.querySelector('#study-map')
-  const view = practiceView
   getGeography(Boolean(country.category)).then(geography => {
     if (!element.isConnected) return
     paintMap(element, geography, country, showName, view, guess, ({ kind, ...details }) => {
@@ -421,11 +444,71 @@ function loadPracticeMap(country, showName, guess) {
   })
 }
 
-function renderPractice() {
-  const session = state.session
+function quizScore(session) {
+  const correct = Object.values(session.results).filter(Boolean).length
+  return { correct, percent: Math.round(100 * correct / session.questionCount) }
+}
+
+function quizDeckName(scope) {
+  return scope === 'world' ? 'All countries' : scopeName(scope)
+}
+
+function renderQuiz(id) {
+  const quiz = state.quiz
+  if (id === 'play' && quiz) {
+    renderPractice(quiz)
+    return
+  }
+  main.innerHTML = `${heading('Quiz', 'Name the places highlighted on the map. Each answer counts toward your score and updates your study progress.')}
+    <section class="plan-panel quiz-panel">
+      ${quiz ? `<div class="quiz-recent"><p>${quizDeckName(quiz.scope)} · ${quiz.steps.length ?
+        `${Object.keys(quiz.results).length} of ${quiz.questionCount} answered` :
+        `${quizScore(quiz).correct} of ${quiz.questionCount} correct`}</p>
+        <a class="button button-outline" href="#quiz/play">${quiz.steps.length ? 'Resume quiz' : 'View last score'}</a></div>` : ''}
+      <form id="quiz-form">
+        <div class="quiz-fields">
+          <label>Deck<select name="scope">
+            <option value="world">All countries</option>
+            <optgroup label="Continents">${regions.map(({ id, name }) => `<option value="${id}">${name}</option>`).join('')}</optgroup>
+            <optgroup label="Geographic features">${featureDecks.map(({ id, name }) => `<option value="${id}">${name}</option>`).join('')}</optgroup>
+          </select></label>
+          <label>Questions<select name="count"></select></label>
+        </div>
+        <button class="button button-primary" type="submit">Start quiz ${icon('arrow')}</button>
+      </form>
+    </section>`
+  const form = main.querySelector('#quiz-form')
+  form.elements.scope.value = quiz?.scope ?? 'world'
+  updateQuizCounts(form)
+}
+
+function updateQuizCounts(form) {
+  const { scope, count } = form.elements
+  const total = progress(state, scope.value).total
+  const previous = count.value
+  const choices = [10, 25, 50].filter(size => size < total).map(size => `<option value="${size}">${size}</option>`)
+  count.innerHTML = `${choices.join('')}<option value="${total}">All (${total})</option>`
+  if ([...count.options].some(option => option.value === previous)) count.value = previous
+}
+
+function renderQuizScore(session) {
+  const { correct, percent } = quizScore(session)
+  const missed = Object.entries(session.results).filter(([, passed]) => !passed)
+    .map(([id]) => placeById.get(id).name).sort((a, b) => a.localeCompare(b))
+  main.innerHTML = `${heading('Quiz complete', quizDeckName(session.scope))}
+    <section class="plan-panel completion">
+      <h2>${correct} of ${session.questionCount} correct (${percent}%)</h2>
+      ${missed.length ? `<details class="quiz-missed"><summary>${missed.length} missed</summary>
+        <ul>${missed.map(name => `<li>${name}</li>`).join('')}</ul></details>` : ''}
+      <div class="button-row"><a href="#quiz" class="button button-primary">Back to quizzes ${icon('arrow')}</a></div>
+    </section>`
+}
+
+function renderPractice(session) {
+  const quiz = session?.mode === 'quiz'
   const scope = session?.scope
   const deck = featureDeckById.get(scope)
-  const home = deck ? '#features/' + scope : scope === 'world' ? '#plans/world' : scope ? '#continents/' + scope : '#today'
+  const home = quiz ? '#quiz' : deck ? '#features/' + scope : scope === 'world' ? '#plans/world' : scope ? '#continents/' + scope : '#today'
   const regionName = scopeName(scope)
   if (!session) {
     showPrompt(null, 'no_session')
@@ -435,10 +518,14 @@ function renderPractice() {
   }
 
   const item = session.steps[0]
-  const count = session.newCount + session.reviewCount
-  const practiced = Object.keys(session.recalled).length
+  const count = quiz ? session.questionCount : session.newCount + session.reviewCount
+  const practiced = Object.keys(quiz ? session.results : session.recalled).length
   if (!item) {
     showPrompt(null, 'session_complete')
+    if (quiz) {
+      renderQuizScore(session)
+      return
+    }
     const correct = Object.values(session.results).filter(Boolean).length
     const queue = queueFor(state, scope, today)
     main.innerHTML = `${heading('Session complete', `${regionName} · ${placeCount(scope, count)} practiced`)}
@@ -472,6 +559,7 @@ function renderPractice() {
     sessionId: session.id,
     stepIndex: session.stepIndex,
     scope: scope ?? 'world',
+    ...(quiz ? { mode: 'quiz' } : {}),
     phase: feedback ? 'feedback' : learn ? 'introduction' : 'recall',
     ...(deck ? { featureId: item.id, featureName: country.name, featureDeck: deck.id } :
       { countryId: item.id, countryName: country.name, continent: country.region }),
@@ -480,10 +568,10 @@ function renderPractice() {
     planIntroduction: Boolean(item.planned),
     [deck ? 'featureState' : 'countryState']: card ?? null,
   })
-  main.innerHTML = `${back(home, scope ? regionName : 'Today')}
+  main.innerHTML = `${back(home, quiz ? 'Quiz' : scope ? regionName : 'Today')}
     <div class="session-heading">
       <h1>${learn ? 'Study the map' : `Name the highlighted ${deck?.unit ?? 'country'}`}</h1>
-      <div class="session-progress"><span>${practiced} / ${count} practiced</span><progress value="${practiced}" max="${count}" aria-label="Items practiced"></progress></div>
+      <div class="session-progress"><span>${practiced} / ${count} ${quiz ? 'answered' : 'practiced'}</span><progress value="${practiced}" max="${count}" aria-label="${quiz ? 'Quiz questions answered' : 'Items practiced'}"></progress></div>
     </div>
     <div class="exercise">
       <div class="study-map" id="study-map"><span class="muted">Loading map…</span></div>
@@ -497,17 +585,17 @@ function renderPractice() {
             ${guess ? `<p class="wrong-guess"><span aria-hidden="true"></span>You guessed ${guess.name}.</p>` : ''}
             <p>${reviewTime > Date.now() ? `Next review today at ${formatTime(reviewTime)}.` :
               `Next review in ${plural(feedback.interval, 'day')}.`}${willRetry ? ' You’ll also retry this session.' : ''}</p>
-          </div><button type="button" class="button button-primary" data-action="continue" data-step="${country.id}">Continue ${icon('arrow')}</button>`
+          </div><button type="button" class="button button-primary" data-action="continue" data-step="${country.id}">${quiz && session.steps.length === 1 ? 'See score' : 'Continue'} ${icon('arrow')}</button>`
           : `<form id="answer-form" class="answer-form" data-step="${country.id}">
             <label class="sr-only" for="answer">${deck ? 'Place name' : 'Country name'}</label>
             <input id="answer" name="answer" type="text" placeholder="${deck ? 'Place name' : 'Country name'}" required maxlength="100" autocomplete="off"
               autocapitalize="words" spellcheck="false" enterkeyhint="go" data-map-input>
             <button class="button button-primary" type="submit">Check answer</button>
-            <button class="button button-text reveal-button" type="button" data-action="reveal" data-step="${country.id}">Show answer</button>
+            <button class="button button-text reveal-button" type="button" data-action="reveal" data-step="${country.id}">${quiz ? 'Skip' : 'Show answer'}</button>
           </form>`}
       </div>
     </div>`
-  loadPracticeMap(country, learn || Boolean(feedback), guess)
+  loadPracticeMap(country, learn || Boolean(feedback), guess, quiz ? quizView : practiceView)
 }
 
 function render(focus = false) {
@@ -518,7 +606,8 @@ function render(focus = false) {
     logActivity('page_viewed', { route, region: id ?? null, previousRoute: lastRoute ?? null })
     lastRoute = routeKey
   }
-  if (route !== 'practice') showPrompt(null, 'left_practice')
+  const inExercise = route === 'practice' || (route === 'quiz' && id === 'play' && state.quiz)
+  if (!inExercise) showPrompt(null, 'left_practice')
   if (route !== 'explore') explorer = undefined
   const scope = state.session?.scope
   const nav = route === 'practice'
@@ -532,19 +621,20 @@ function render(focus = false) {
   main.dataset.page = route
   const views = {
     today: renderToday, continents: renderContinents, plans: renderPlans,
-    method: renderMethod, practice: renderPractice, data: renderData, explore: renderExplore, features: renderFeatures,
+    method: renderMethod, practice: () => renderPractice(state.session), quiz: renderQuiz,
+    data: renderData, explore: renderExplore, features: renderFeatures,
   }
   views[route](id)
   if (mapFocus.active() && !main.querySelector('.study-map')) mapFocus.exit()
   clearTimeout(reviewTimer)
   const next = nextSameDayReview(state, undefined, today)
-  if (next !== null && (route !== 'practice' || !activeSession())) {
+  if (next !== null && !(inExercise && currentExercise()?.steps.length)) {
     reviewTimer = setTimeout(() => render(), Math.max(0, next - Date.now()) + 30)
   }
   document.title = `${main.querySelector('h1').textContent} · Meridian`
   if (focus) {
     window.scrollTo({ top: 0, behavior: 'instant' })
-    const target = route === 'practice' && matchMedia('(pointer: fine)').matches
+    const target = inExercise && matchMedia('(pointer: fine)').matches
       ? main.querySelector('#answer, .exercise-controls .button-primary') : null
     const focusTarget = target ?? main
     focusTarget.focus({ preventScroll: true })
@@ -557,6 +647,8 @@ function updatePreview() {
   const submit = planForm.querySelector('[type="submit"]')
   const preview = document.querySelector('#plan-preview')
   const editing = Boolean(state.plans[id])
+  const deferred = new FormData(planForm).getAll('deferred')
+  document.querySelector('#plan-deferred-count').textContent = deferred.length ? ` (${deferred.length} selected)` : ''
   dialog.querySelector('h2').textContent = editing ? 'Edit study plan' : 'New study plan'
   submit.textContent = editing ? 'Update plan' : 'Create plan'
   submit.disabled = true
@@ -564,28 +656,67 @@ function updatePreview() {
     preview.textContent = 'Enter a duration between 1 and 365 days.'
     return
   }
-  const plan = makePlan(state, id, days, today)
-  if (!plan.ids.length) {
+  const plan = makePlan(state, id, days, today, deferred)
+  if (deferred.length === planCountryOptions.children.length) {
+    preview.textContent = 'Leave at least one country in the first part of the plan.'
+    return
+  }
+  if (!plan.ids.length && !editing && !deferred.length) {
     preview.textContent = 'You’ve already been introduced to every country in this plan. Due reviews are available in practice.'
     return
   }
   submit.disabled = false
+  const priority = priorityPlanIds(plan)
+  const count = priority.filter(code => !state.cards[code]).length
+  const waitCopy = deferred.length ? `<span>${countryCount(deferred.length)} deferred until the others are retained.</span>` : ''
+  if (!count) {
+    preview.innerHTML = `<strong>All priority countries introduced</strong><span>Practice continues with due reviews.</span>${waitCopy}`
+    return
+  }
   if (days === 1) {
-    const blocks = Math.ceil(plan.ids.length / oneDayBlockSize)
-    preview.innerHTML = `<strong>${countryCount(plan.ids.length)} to introduce today</strong>
-      <span>${plural(blocks, 'study block')} of up to ${oneDayBlockSize} new countries, with same-day recall reviews.</span>
-      <span>Daily reviews continue tomorrow.</span>`
+    const blocks = Math.ceil(count / oneDayBlockSize)
+    preview.innerHTML = `<strong>${countryCount(count)} to introduce${plan.start === today ? ' today' : ''}</strong>
+      <span>${plural(blocks, 'study block')} of up to ${oneDayBlockSize} new countries.</span>
+      <span>${plan.start === today ? 'Same-day recall and daily reviews follow.' : 'Daily reviews continue as scheduled.'}</span>${waitCopy}`
     return
   }
   const { learningDays, reviewDays } = pace(days)
-  const low = Math.floor(plan.ids.length / learningDays)
-  const high = Math.ceil(plan.ids.length / learningDays)
+  const low = Math.floor(priority.length / learningDays)
+  const high = Math.ceil(priority.length / learningDays)
   const rate = low === high ? countryCount(low) :
     !low ? `up to ${countryCount(high)}` : `${low}–${high} countries`
   const reserve = reviewDays ? ` The final ${plural(reviewDays, 'day')} ${reviewDays === 1 ? 'is' : 'are'} for due reviews.` : ''
-  preview.innerHTML = `<strong>${countryCount(plan.ids.length)} to introduce</strong>
+  preview.innerHTML = `<strong>${countryCount(count)} to introduce</strong>
     <span>${rate.charAt(0).toUpperCase() + rate.slice(1)} per day during the introduction period.${reserve}</span>
-    <span>${editing ? 'New target date' : 'Target date'} ${formatDay(today + days - 1, { month: 'long', day: 'numeric', year: 'numeric' })}.</span>`
+    <span>Target date ${formatDay(plan.start + days - 1, { month: 'long', day: 'numeric', year: 'numeric' })}.</span>${waitCopy}`
+}
+
+function filterPlanCountries() {
+  const query = planCountryFilter.value.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
+  let found = false
+  for (const label of planCountryOptions.children) {
+    label.hidden = !label.textContent.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').includes(query)
+    if (!label.hidden) found = true
+  }
+  document.querySelector('#plan-country-no-match').hidden = found
+}
+
+function loadPlanCountries() {
+  const id = planForm.elements.region.value
+  const deferred = new Set(state.plans[id]?.deferredIds)
+  const countries = [...(countriesByRegion.get(id) ?? countryById.values())].sort((a, b) => a.name.localeCompare(b.name))
+  planCountryOptions.replaceChildren(...countries.map(({ id, name }) => {
+    const option = document.createElement('label')
+    const checkbox = document.createElement('input')
+    checkbox.type = 'checkbox'
+    checkbox.name = 'deferred'
+    checkbox.value = id
+    checkbox.checked = deferred.has(id)
+    option.append(checkbox, name)
+    return option
+  }))
+  planCountryFilter.value = ''
+  filterPlanCountries()
 }
 
 function openPlan(region, trigger) {
@@ -594,6 +725,8 @@ function openPlan(region, trigger) {
   focusReturn = trigger
   planForm.elements.region.value = region || id || regions[0].id
   planForm.elements.days.value = state.plans[planForm.elements.region.value]?.days ?? 14
+  loadPlanCountries()
+  planDeferralPicker.open = Boolean(state.plans[planForm.elements.region.value]?.deferredIds?.length)
   updatePreview()
   dialog.showModal()
 }
@@ -634,8 +767,28 @@ function startPractice(scope) {
   go('practice')
 }
 
+function startQuiz(form) {
+  const scope = form.elements.scope.value
+  const count = Number(form.elements.count.value)
+  if ((!planName(scope) && !featureDeckById.has(scope)) || !Number.isInteger(count) || count < 1) return
+  const previous = state.quiz
+  if (previous?.steps.length) {
+    if (!window.confirm('Start a new quiz? Your answers so far will stay in your study progress.')) return
+    logActivity('quiz_replaced', { ...sessionActivity(previous), results: previous.results })
+  }
+  const now = new Date()
+  const quiz = beginQuiz(state, scope, count, dayNumber(now), now.getTime())
+  identifySession(quiz, now.getTime())
+  state.quiz = quiz
+  quizView = {}
+  logActivity('quiz_started', { ...sessionActivity(quiz), questionIds: quiz.steps.map(({ id }) => id) })
+  save()
+  go('quiz/play')
+}
+
 function submitRecall(rawAnswer, revealed = false) {
-  const session = state.session
+  const session = currentExercise()
+  const quiz = session.mode === 'quiz'
   const id = session.steps[0].id
   const now = new Date()
   const localDay = dayNumber(now)
@@ -643,21 +796,34 @@ function submitRecall(rawAnswer, revealed = false) {
   const subject = featureDeckById.has(session.scope) ? 'feature' : 'country'
   const before = structuredClone(cards[id])
   const grade = revealed ? { grade: 'incorrect' } : gradeAnswer(rawAnswer, placeById.get(id))
-  recall(state, grade, localDay, now.getTime())
+  if (quiz) {
+    const practice = activeSession()
+    const previousSteps = practice?.steps.length
+    quizRecall(state, grade, localDay, now.getTime())
+    if (practice && state.session?.steps.length !== previousSteps) {
+      identifySession(practice)
+      logActivity('session_queue_changed', {
+        ...sessionActivity(practice), previousSteps, remainingSteps: state.session?.steps.length ?? 0,
+        reason: 'quiz_answer',
+      })
+    }
+  } else recall(state, grade, localDay, now.getTime())
   logPromptActivity(revealed ? 'answer_revealed' : 'answer_submitted', {
     rawAnswer,
     grade: grade.grade,
+    ...(quiz && revealed ? { skipped: true } : {}),
     [subject === 'feature' ? 'recognizedFeatureId' : 'recognizedCountryId']:
       session.feedback.guess ?? (session.feedback.correct ? id : null),
     feedback: session.feedback,
     [`${subject}StateBefore`]: before,
-    [`${subject}StateAfter`]: cards[id],
+    [`${subject}StateAfter`]: cardsFor(state, session.scope)[id],
   })
 }
 
 function performStudyAction(action, id) {
-  const session = state.session
+  const session = currentExercise()
   if (session?.steps[0]?.id !== id) return
+  const quiz = session.mode === 'quiz'
   if (action === 'introduce' && session.steps[0].kind === 'learn') {
     introduce(state, dayNumber())
     const key = featureDeckById.has(session.scope) ? 'featureStateAfter' : 'countryStateAfter'
@@ -671,11 +837,13 @@ function performStudyAction(action, id) {
     session.stepIndex++
     if (!session.steps.length) {
       session.completedAtMs = Date.now()
-      logActivity('session_completed', {
+      logActivity(quiz ? 'quiz_completed' : 'session_completed', {
         ...sessionActivity(session), completedAtMs: session.completedAtMs, results: session.results,
+        ...(quiz ? quizScore(session) : {}),
       })
     }
-    practiceView = {}
+    if (quiz) quizView = {}
+    else practiceView = {}
   } else if (action === 'reveal' && !session.feedback) {
     submitRecall(document.querySelector('#answer')?.value ?? '', true)
   } else return
@@ -715,8 +883,9 @@ document.addEventListener('submit', event => {
     const days = planForm.elements.days.valueAsNumber
     if (!planForm.checkValidity() || !planName(id)) return
     const start = dayNumber()
-    const plan = makePlan(state, id, days, start)
-    if (!plan.ids.length) {
+    const deferred = new FormData(planForm).getAll('deferred')
+    const plan = makePlan(state, id, days, start, deferred)
+    if (deferred.length === planCountryOptions.children.length || (!plan.ids.length && !state.plans[id] && !deferred.length)) {
       updatePreview()
       return
     }
@@ -735,9 +904,12 @@ document.addEventListener('submit', event => {
     save()
     dialog.close()
     go('plans/' + id)
+  } else if (event.target.id === 'quiz-form') {
+    event.preventDefault()
+    startQuiz(event.target)
   } else if (event.target.id === 'answer-form') {
     event.preventDefault()
-    const session = state.session
+    const session = currentExercise()
     const item = session?.steps[0]
     if (item?.id !== event.target.dataset.step || session.feedback) return
     const input = event.target.elements.answer
@@ -755,10 +927,23 @@ document.addEventListener('submit', event => {
 main.addEventListener('input', event => {
   if (event.target.id === 'answer') noteAnswerEdit(event)
 })
+main.addEventListener('change', event => {
+  if (event.target.name === 'scope' && event.target.form?.id === 'quiz-form') updateQuizCounts(event.target.form)
+})
 main.addEventListener('invalid', event => {
   if (event.target.id === 'answer') logPromptActivity('answer_validation_failed', { rawAnswer: event.target.value })
 }, true)
-planForm.addEventListener('input', updatePreview)
+planForm.addEventListener('input', event => {
+  if (event.target === planCountryFilter) {
+    filterPlanCountries()
+    return
+  }
+  if (event.target === planForm.elements.region) loadPlanCountries()
+  updatePreview()
+})
+planCountryFilter.addEventListener('keydown', event => {
+  if (event.key === 'Enter') event.preventDefault()
+})
 dialog.addEventListener('close', () => {
   if (focusReturn?.isConnected) focusReturn.focus()
 })
