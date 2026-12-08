@@ -1,15 +1,17 @@
 import { getGeography, paintExploreMap } from './map.js'
-import { countryById } from './study.js'
+import { featureDecks, placeById } from './study.js'
 import { logActivity } from './activity.js'
 
 const revealDuration = 4000
+const touchRevealDuration = 6500
+const layers = [{ id: 'countries', name: 'Countries' }, ...featureDecks]
 
 function fold(value) {
   return value.toLowerCase().normalize('NFD').replace(/\p{M}|[^\p{L}\p{N}]/gu, '')
 }
 
-function positionLabels(labels, { width, height, scaleX, scaleY, originX, originY }) {
-  const occupied = [{ x: width - 56, y: 0, width: 56, height: 133 }]
+function positionLabels(labels, { width, height, scaleX, scaleY, originX, originY, controlsBox }) {
+  const occupied = controlsBox ? [controlsBox] : []
   for (const { element, place, size } of labels) {
     const x = originX + place.longitude * scaleX
     const y = originY - place.latitude * scaleY
@@ -37,17 +39,24 @@ function positionLabels(labels, { width, height, scaleX, scaleY, originX, origin
   }
 }
 
-export function mountExplore(main, savedPins, savePins) {
+export function mountExplore(main, settings, saveSettings) {
   main.innerHTML = `
     <div class="page-heading">
       <h1 id="explore-heading">Explore the map</h1>
-      <p>Click or tap a country to see its name. Right-click or choose Pin label to keep it.</p>
+      <p class="explore-desktop-hint">Click a place to see its name. Right-click or choose Pin label to keep it.</p>
+      <p class="explore-touch-hint">Tap a place to see its name. Choose Pin label to keep it.</p>
     </div>
     <section class="exercise explore-panel" aria-labelledby="explore-heading">
+      <fieldset class="explore-layers">
+        <legend class="sr-only">Map layers</legend>
+        <label><input type="checkbox" data-layer="all"> All</label>
+        ${layers.map(({ id, name }) => `<label><input type="checkbox" data-layer="${id}"> ${name}</label>`).join('')}
+      </fieldset>
       <div class="explore-toolbar">
         <form class="explore-search">
-          <label class="sr-only" for="country-search">Find a country</label>
-          <input id="country-search" type="search" list="explore-places" placeholder="Find a country" autocomplete="off" required disabled>
+          <label class="sr-only" for="country-search">Find a place</label>
+          <input id="country-search" type="search" list="explore-places" placeholder="Find a place" autocomplete="off"
+            enterkeyhint="search" data-map-input required>
           <datalist id="explore-places"></datalist>
           <button class="button button-outline" type="submit" disabled>Find</button>
         </form>
@@ -76,7 +85,11 @@ export function mountExplore(main, savedPins, savePins) {
   const pinsPanel = main.querySelector('.explore-pins')
   const pinsList = pinsPanel.querySelector('ul')
   const announcement = main.querySelector('#explore-announcement')
-  let pins = new Map(savedPins.map(place => [place.id, place]))
+  const layerPicker = main.querySelector('.explore-layers')
+  const allLayers = layerPicker.querySelector('[data-layer="all"]')
+  const layerBoxes = [...layerPicker.querySelectorAll('input')].filter(box => box !== allLayers)
+  let pins = new Map(settings.pins.map(place => [place.id, place]))
+  let enabledLayers = new Set(settings.layers)
   let places = new Map()
   let labels = []
   let overlay
@@ -84,12 +97,34 @@ export function mountExplore(main, savedPins, savePins) {
   let selected
   let hideTimer
 
+  function isVisible(id) {
+    return enabledLayers.has(places.get(id)?.category)
+  }
+
+  function refreshLayers() {
+    for (const input of layerBoxes) input.checked = enabledLayers.has(input.dataset.layer)
+    allLayers.checked = enabledLayers.size === layers.length
+    allLayers.indeterminate = enabledLayers.size > 0 && !allLayers.checked
+    if (!map) return
+
+    datalist.replaceChildren()
+    const sorted = [...places].filter(([id]) => isVisible(id))
+      .map(([, place]) => place.name).sort((a, b) => a.localeCompare(b))
+    for (const name of sorted) {
+      const option = document.createElement('option')
+      option.value = name
+      datalist.append(option)
+    }
+    map.setLayers(enabledLayers)
+    refreshPins()
+  }
+
   function refreshLabels() {
     if (!map) return
     labels = []
     overlay.replaceChildren()
-    const visible = [...pins.values()]
-    if (selected && !pins.has(selected.id)) visible.push(selected)
+    const visible = [...pins.values()].filter(place => isVisible(place.id))
+    if (selected && !pins.has(selected.id) && isVisible(selected.id)) visible.push(selected)
     for (const place of visible) {
       const element = document.createElement('span')
       element.className = 'explore-label'
@@ -101,12 +136,13 @@ export function mountExplore(main, savedPins, savePins) {
     }
     for (const label of labels) label.size = { width: label.element.offsetWidth, height: label.element.offsetHeight }
     map.highlight(visible.map(place => place.id))
-    pinButton.disabled = !selected || pins.has(selected.id)
+    pinButton.disabled = !selected || !isVisible(selected.id) || pins.has(selected.id)
   }
 
   function refreshPins() {
     pinsList.replaceChildren()
     for (const place of pins.values()) {
+      if (!isVisible(place.id)) continue
       const row = document.createElement('li')
       const button = document.createElement('button')
       button.type = 'button'
@@ -117,17 +153,21 @@ export function mountExplore(main, savedPins, savePins) {
       row.append(button)
       pinsList.append(row)
     }
-    pinsPanel.hidden = !pins.size
+    pinsPanel.hidden = !pinsList.children.length
     clearButton.disabled = !pins.size
     refreshLabels()
   }
 
   function recordPins() {
-    savePins([...pins.values()])
+    saveSettings({ explorePins: [...pins.values()] })
   }
 
   function logPlace(type, { id, longitude, latitude }, source) {
-    logActivity(type, { countryId: id, longitude, latitude, source })
+    const category = places.get(id).category
+    logActivity(type, {
+      [category === 'countries' ? 'countryId' : 'featureId']: id,
+      category, longitude, latitude, source,
+    })
   }
 
   function pin(place, source) {
@@ -151,30 +191,26 @@ export function mountExplore(main, savedPins, savePins) {
     hideTimer = setTimeout(() => {
       selected = null
       if (container.isConnected) refreshLabels()
-    }, revealDuration)
+    }, matchMedia('(pointer: coarse)').matches ? touchRevealDuration : revealDuration)
   }
 
-  function syncPins(saved) {
+  function sync(saved, selectedLayers) {
     pins = new Map(saved.filter(place => !map || places.has(place.id)).map(place => [place.id, place]))
-    if (map) refreshPins()
+    enabledLayers = new Set(layers.filter(({ id }) => selectedLayers.includes(id)).map(({ id }) => id))
+    refreshLayers()
   }
 
   function load() {
     container.innerHTML = '<span class="muted">Loading map…</span>'
-    getGeography().then(geography => {
+    getGeography(true).then(geography => {
       if (!container.isConnected) return
       places = new Map([...geography.features].map(([id, feature]) => {
-        const country = countryById.get(id)
-        const name = country?.name ?? feature.name ?? id
-        return [id, { name, names: [name, ...(country?.aliases ?? [])].map(fold) }]
+        const place = placeById.get(id)
+        const name = place?.name ?? feature.name ?? id
+        return [id, { name, category: feature.category, names: [name, ...(place?.aliases ?? [])].map(fold) }]
       }))
-      const sorted = [...places.values()].map(place => place.name).sort((a, b) => a.localeCompare(b))
-      for (const name of sorted) {
-        const option = document.createElement('option')
-        option.value = name
-        datalist.append(option)
-      }
       map = paintExploreMap(container, geography, {
+        layers: enabledLayers,
         onPick: (place, pinned) => pinned ? pin(place, 'map') : reveal(place, 'map'),
         onFrame: frame => positionLabels(labels, frame),
         onActivity: activity => {
@@ -185,9 +221,8 @@ export function mountExplore(main, savedPins, savePins) {
       overlay.className = 'explore-labels'
       overlay.setAttribute('aria-hidden', 'true')
       container.append(overlay)
-      input.disabled = false
       find.disabled = false
-      syncPins([...pins.values()])
+      sync([...pins.values()], [...enabledLayers])
     }).catch(() => {
       if (!container.isConnected) return
       container.innerHTML = '<div class="map-failure"><p>The map couldn’t load.</p><button type="button" class="button button-outline">Retry</button></div>'
@@ -199,12 +234,12 @@ export function mountExplore(main, savedPins, savePins) {
     event.preventDefault()
     if (!map) return
     const query = fold(input.value)
-    const entries = [...places]
+    const entries = [...places].filter(([id]) => isVisible(id))
     const exact = entries.filter(([, place]) => place.names.includes(query))
     const matches = exact.length ? exact : query ? entries.filter(([, place]) =>
       place.names.some(name => name.startsWith(query))) : []
     if (matches.length !== 1) {
-      message.textContent = matches.length ? 'Choose a place from the search suggestions.' : 'No place matches that search.'
+      message.textContent = matches.length ? 'Choose a place from the search suggestions.' : 'No place matches in the selected layers.'
       message.hidden = false
       return
     }
@@ -214,13 +249,27 @@ export function mountExplore(main, savedPins, savePins) {
     reveal(map.center({ id }), 'search')
   })
   input.addEventListener('input', () => { message.hidden = true })
+  layerPicker.addEventListener('change', event => {
+    const layer = event.target.dataset.layer
+    if (!layer) return
+    const next = layer === 'all' ? (event.target.checked ? layers.map(({ id }) => id) : []) :
+      layerBoxes.filter(box => box.checked).map(box => box.dataset.layer)
+    enabledLayers = new Set(next)
+    saveSettings({ exploreLayers: next })
+    logActivity('explore_layers_changed', { layers: next })
+    message.hidden = true
+    refreshLayers()
+  })
   pinButton.addEventListener('click', () => {
     if (selected) pin(selected, 'button')
   })
   clearButton.addEventListener('click', () => {
     clearTimeout(hideTimer)
     selected = null
-    logActivity('explore_labels_cleared', { countryIds: [...pins.keys()] })
+    logActivity('explore_labels_cleared', {
+      countryIds: [...pins.keys()].filter(id => places.get(id).category === 'countries'),
+      featureIds: [...pins.keys()].filter(id => places.get(id).category !== 'countries'),
+    })
     pins.clear()
     recordPins()
     announcement.textContent = 'All pinned labels cleared.'
@@ -233,6 +282,7 @@ export function mountExplore(main, savedPins, savePins) {
     logPlace('explore_pin_opened', place, 'pinned_list')
   })
 
+  refreshLayers()
   load()
-  return { syncPins }
+  return { sync }
 }

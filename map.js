@@ -1,4 +1,11 @@
+import { setupMapResize } from './map-layout.js'
+import { features as featureCatalog } from './feature-catalog.js'
+
 let mapPromise
+let featureMapPromise
+const featureMetadata = new Map(featureCatalog.map(feature => [feature.id, feature]))
+const marineLayers = ['oceans', 'seas']
+const overlayLayers = [...marineLayers, 'lakes', 'states']
 
 function bounds(ring) {
   let west = Infinity
@@ -31,8 +38,8 @@ function polygonPath(rings, tolerance = 0) {
   return path
 }
 
-export function getGeography() {
-  mapPromise ??= fetch(new URL('./assets/geography.json', import.meta.url))
+function readGeography(file) {
+  return fetch(new URL(file, import.meta.url))
     .then(response => {
       if (!response.ok) throw new Error('Unable to load map data')
       return response.json()
@@ -40,7 +47,8 @@ export function getGeography() {
     .then(data => {
       const features = new Map(data.map(([id, coordinates, polygons, name]) => [
         id, {
-          coordinates, name,
+          coordinates, name: featureMetadata.get(id)?.name ?? name,
+          category: featureMetadata.get(id)?.category ?? 'countries',
           polygons: polygons.map(rings => {
             const path = polygonPath(rings)
             return {
@@ -51,13 +59,33 @@ export function getGeography() {
           }),
         },
       ]))
-      return { features, polygons: [...features.values()].flatMap(feature => feature.polygons) }
+      return features
     })
+}
+
+export function getGeography(includeFeatures = false) {
+  mapPromise ??= readGeography('./assets/geography.json')
+    .then(features => ({
+      features, polygons: [...features.values()].flatMap(feature => feature.polygons),
+    }))
     .catch(error => {
       mapPromise = undefined
       throw error
     })
-  return mapPromise
+  if (!includeFeatures) return mapPromise
+
+  featureMapPromise ??= Promise.all([mapPromise, readGeography('./assets/physical-geography.json')])
+    .then(([land, extra]) => ({
+      ...land, features: new Map([...land.features, ...extra]),
+      overlays: Object.fromEntries(overlayLayers.map(category => [
+        category, [...extra.values()].filter(feature => feature.category === category),
+      ])),
+    }))
+    .catch(error => {
+      featureMapPromise = undefined
+      throw error
+    })
+  return featureMapPromise
 }
 
 const focus = {
@@ -74,7 +102,7 @@ function zoomButton(action, label, icon) {
     <svg class="icon" aria-hidden="true"><use href="#i-${icon}"/></svg></button>`
 }
 
-function drawLand(context, polygons, viewport, wrap, overview) {
+function drawLand(context, polygons, viewport, wrap, overview, outlined = true) {
   const { west, east, south, north, scaleX, scaleY } = viewport
   const shift = wrap * 360
   for (const polygon of polygons) {
@@ -83,7 +111,7 @@ function drawLand(context, polygons, viewport, wrap, overview) {
     if (Math.max((right - left) * scaleX, (top - bottom) * scaleY) < 0.6) continue
     const path = overview ? polygon.overview : polygon.path
     context.fill(path, 'evenodd')
-    context.stroke(path)
+    if (outlined) context.stroke(path)
   }
 }
 
@@ -101,7 +129,11 @@ function mapCountry(geography, country) {
   const extentY = Math.max(0, ...nearby.map(([, south, , north]) => Math.max(latitude - south, north - latitude)))
   const spanX = Math.max(0, ...nearby.map(([west, , east]) => east - west))
   const spanY = Math.max(0, ...nearby.map(([, south, , north]) => north - south))
-  return { longitude, latitude, extentX, extentY, spanX, spanY, polygons: feature.polygons }
+  return {
+    longitude, latitude, spanX, spanY, category: feature.category, polygons: feature.polygons,
+    extentX: Math.min(extentX, feature.category === 'oceans' ? 110 : 180),
+    extentY: Math.min(extentY, feature.category === 'oceans' ? 55 : 90),
+  }
 }
 
 function comparisonFrame(target, wrong) {
@@ -117,32 +149,46 @@ export function paintMap(container, geography, country, showName, view, guess, o
   const target = mapCountry(geography, country)
   const wrong = guess && mapCountry(geography, guess)
   const viewKey = guess ? `${country.id}:${guess.id}` : country.id
-  let description = 'Map with one country highlighted in dark green'
-  if (guess) description = `Map showing ${country.name} in green and ${guess.name} in red`
+  const subject = country.category ? 'place' : 'country'
+  let description = `Map with one ${subject} highlighted`
+  if (guess) description = country.category
+    ? `Map showing the answer ${country.name} and the guess ${guess.name} in red`
+    : `Map showing ${country.name} in green and ${guess.name} in red`
   else if (showName) description = `Map highlighting ${country.name}`
   createMap(container, geography, { target, wrong, description, view, viewKey, onActivity })
 }
 
-export function paintExploreMap(container, geography, { onPick, onFrame, onActivity }) {
+export function paintExploreMap(container, geography, { onPick, onFrame, onActivity, layers }) {
   return createMap(container, geography, {
     description: 'World map with country borders',
-    view: {}, viewKey: 'explore', onPick, onFrame, onActivity,
+    view: {}, viewKey: 'explore', onPick, onFrame, onActivity, initialLayers: layers,
   })
 }
 
-function createMap(container, geography, { target, wrong, description, view, viewKey, onActivity, onPick, onFrame }) {
+function createMap(container, geography, { target, wrong, description, view, viewKey, onActivity, onPick, onFrame, initialLayers }) {
   const exploring = !target
   const comparison = wrong && comparisonFrame(target, wrong)
   const aspect = exploring ? 0.86 : Math.max(0.42, Math.cos((comparison?.latitude ?? target.latitude) * Math.PI / 180))
   const worldWidth = 360 * aspect
+  const focused = Boolean(container.closest('.map-focus'))
+  const focusLabel = focused ? 'Exit focus mode' : 'Focus mode'
 
   container.innerHTML = `
-    <canvas class="map-canvas" role="img" aria-describedby="map-help" tabindex="0"></canvas>
+    <canvas id="interactive-map" class="map-canvas" role="img" aria-describedby="map-help" tabindex="0"></canvas>
+    <div class="map-resize" role="separator" aria-label="Map height" aria-orientation="horizontal"
+      aria-controls="interactive-map" aria-describedby="map-resize-help" tabindex="0">
+      <span aria-hidden="true"></span>
+    </div>
     <span class="sr-only" id="map-help">Drag or use arrow keys to pan. Use plus and minus to zoom.</span>
+    <span class="sr-only" id="map-resize-help">Drag vertically or use the up and down arrow keys. Press Home or double-click to reset.</span>
     <div class="map-tools" role="group" aria-label="Map controls">
       ${zoomButton('in', 'Zoom in', 'plus')}
       ${zoomButton('out', 'Zoom out', 'minus')}
       ${zoomButton('reset', 'Reset map view', 'reset')}
+      <button type="button" class="map-button" data-action="toggle-map-focus" aria-label="${focusLabel}"
+        aria-pressed="${focused}" title="${focusLabel}">
+        <svg class="icon" aria-hidden="true"><use href="#i-${focused ? 'exit-fullscreen' : 'fullscreen'}"/></svg>
+      </button>
     </div>`
 
   const canvas = container.querySelector('.map-canvas')
@@ -153,15 +199,29 @@ function createMap(container, geography, { target, wrong, description, view, vie
   const water = style.getPropertyValue('--map-water').trim()
   const land = style.getPropertyValue('--map-land').trim()
   const highlight = style.getPropertyValue('--map-highlight').trim()
+  const waterHighlight = style.getPropertyValue('--map-water-highlight').trim()
   const outline = style.getPropertyValue('--map-outline').trim()
   const wrongColor = style.getPropertyValue('--map-wrong').trim()
-  let layers = target ? [{ area: target, color: highlight }] : []
+  const layerColors = Object.fromEntries(overlayLayers.map(category => [
+    category, style.getPropertyValue(`--map-layer-${category}`).trim(),
+  ]))
+  const colorFor = area => area.category === 'countries' || area.category === 'states' ? highlight : waterHighlight
+  let layers = target ? [{ area: target, color: colorFor(target) }] : []
   if (wrong) layers.unshift({ area: wrong, color: wrongColor })
+  let enabled = new Set(initialLayers ?? ['countries', ...(target?.category === 'states' ? ['states'] : [])])
+  const overlayPolygons = Object.fromEntries(Object.entries(geography.overlays ?? {}).map(([key, areas]) => [
+    key, areas.flatMap(area => area.polygons),
+  ]))
+  const byLayer = {}
+  if (onPick) {
+    for (const entry of geography.features) (byLayer[entry[1].category] ??= []).push(entry)
+  }
   const controls = container.querySelector('.map-tools')
   const zoomIn = controls.querySelector('[data-map-action="in"]')
   const zoomOut = controls.querySelector('[data-map-action="out"]')
   const maxZoom = exploring ? 64 : 8
   let width, height, baseHeight, minZoom, initial
+  let controlsBox
   let frame
   let hasDrawn = false
 
@@ -189,14 +249,23 @@ function createMap(container, geography, { target, wrong, description, view, vie
     const east = (width - originX) / scaleX
     const south = (originY - height) / scaleY
     const north = originY / scaleY
-    const viewport = { west, east, south, north, scaleX, scaleY }
-    const firstWrap = exploring ? 0 : Math.floor((west + 180) / 360)
-    const lastWrap = exploring ? 0 : Math.floor((east + 180) / 360)
+    const clipWorld = target?.category === 'oceans' && east - west > 360
+    const drawWest = clipWorld ? view.x / aspect - 180 : west
+    const drawEast = clipWorld ? view.x / aspect + 180 : east
+    const viewport = { west: drawWest, east: drawEast, south, north, scaleX, scaleY }
+    const firstWrap = exploring ? 0 : Math.floor((drawWest + 180) / 360)
+    const lastWrap = exploring ? 0 : Math.floor((drawEast + 180) / 360)
     const overview = scaleY < 7
 
     context.resetTransform()
     context.fillStyle = water
     context.fillRect(0, 0, pixelWidth, pixelHeight)
+    if (clipWorld) {
+      context.save()
+      context.beginPath()
+      context.rect((width - 360 * scaleX) * pixelRatio / 2, 0, 360 * scaleX * pixelRatio, pixelHeight)
+      context.clip()
+    }
     context.strokeStyle = outline
     context.lineJoin = 'round'
     const lineWidth = (overview ? 0.65 : 0.9) / (scaleY * Math.sqrt(aspect))
@@ -205,9 +274,25 @@ function createMap(container, geography, { target, wrong, description, view, vie
       const offsetX = originX + wrap * worldWidth * scaleY
       context.setTransform(scaleX * pixelRatio, 0, 0, scaleY * pixelRatio, offsetX * pixelRatio, originY * pixelRatio)
       context.lineWidth = lineWidth
-      context.fillStyle = land
-      drawLand(context, geography.polygons, viewport, wrap, overview)
+      for (const category of marineLayers) {
+        if (!enabled.has(category)) continue
+        context.fillStyle = layerColors[category]
+        drawLand(context, overlayPolygons[category], viewport, wrap, overview, category !== 'oceans')
+      }
       for (const { area, color } of layers) {
+        if (!marineLayers.includes(area.category)) continue
+        context.fillStyle = color
+        drawLand(context, area.polygons, viewport, wrap, overview, area.category !== 'oceans')
+      }
+      context.fillStyle = land
+      drawLand(context, geography.polygons, viewport, wrap, overview, enabled.has('countries'))
+      for (const category of ['states', 'lakes']) {
+        if (!enabled.has(category)) continue
+        context.fillStyle = layerColors[category]
+        drawLand(context, overlayPolygons[category], viewport, wrap, overview)
+      }
+      for (const { area, color } of layers) {
+        if (marineLayers.includes(area.category)) continue
         context.fillStyle = color
         drawLand(context, area.polygons, viewport, wrap, overview)
       }
@@ -226,10 +311,11 @@ function createMap(container, geography, { target, wrong, description, view, vie
         context.stroke()
       }
     }
+    if (clipWorld) context.restore()
 
     zoomIn.disabled = view.zoom >= maxZoom
     zoomOut.disabled = view.zoom <= minZoom
-    onFrame?.({ width, height, scaleX, scaleY, originX, originY })
+    onFrame?.({ width, height, scaleX, scaleY, originX, originY, controlsBox })
     if (!hasDrawn) {
       hasDrawn = true
       report('ready')
@@ -252,13 +338,23 @@ function createMap(container, geography, { target, wrong, description, view, vie
     width = canvas.clientWidth
     height = canvas.clientHeight
     if (!width || !height) return
+    updateResizeValue()
+    if (onFrame) {
+      const canvasRect = canvas.getBoundingClientRect()
+      const controlsRect = controls.getBoundingClientRect()
+      controlsBox = {
+        x: controlsRect.x - canvasRect.x, y: controlsRect.y - canvasRect.y,
+        width: controlsRect.width, height: controlsRect.height,
+      }
+    }
     const ratio = width / height
     if (exploring) {
       baseHeight = 1.025 * Math.max(180, worldWidth / ratio)
       minZoom = 1
       initial = { x: 0, y: 0, zoom: 1 }
     } else {
-      baseHeight = 2 * Math.max(10, target.extentY * 1.48, target.extentX * aspect / ratio * 1.48)
+      const minimum = target.category === 'lakes' ? 2 : 10
+      baseHeight = 2 * Math.max(minimum, target.extentY * 1.48, target.extentX * aspect / ratio * 1.48)
       minZoom = Math.min(1, Math.max(baseHeight * ratio / worldWidth, baseHeight / 180))
       initial = { x: target.longitude * aspect, y: -target.latitude, zoom: 1 }
     }
@@ -299,13 +395,18 @@ function createMap(container, geography, { target, wrong, description, view, vie
     context.save()
     context.resetTransform()
     try {
-      for (const [id, feature] of geography.features) {
-        const found = feature.polygons.some(({ box: [west, south, east, north], path }) =>
+      const hit = category => (byLayer[category] ?? []).find(([, feature]) =>
+        feature.polygons.some(({ box: [west, south, east, north], path }) =>
           longitude >= west && longitude <= east && latitude >= south && latitude <= north &&
-          context.isPointInPath(path, longitude, -latitude, 'evenodd'))
-        if (found) {
-          onPick({ id, longitude, latitude }, pin)
-          break
+          context.isPointInPath(path, longitude, -latitude, 'evenodd')))
+      for (const category of ['lakes', 'states', 'countries', 'seas', 'oceans']) {
+        if (category === 'countries' && !enabled.has(category)) {
+          if (hit(category)) return
+        } else if (enabled.has(category)) {
+          const place = hit(category)
+          if (!place) continue
+          onPick({ id: place[0], longitude, latitude }, pin)
+          return
         }
       }
     } finally {
@@ -413,6 +514,10 @@ function createMap(container, geography, { target, wrong, description, view, vie
     report('keyboard_used', { key: event.key })
   })
 
+  const updateResizeValue = setupMapResize(
+    container, canvas, container.querySelector('.map-resize'), exploring ? 'explore' : 'study',
+    details => report('resized', details),
+  )
   const observer = new ResizeObserver(() => {
     if (canvas.isConnected) resize()
     else observer.disconnect()
@@ -423,7 +528,14 @@ function createMap(container, geography, { target, wrong, description, view, vie
   if (exploring) {
     return {
       highlight(ids) {
-        layers = ids.map(id => ({ area: mapCountry(geography, { id }), color: highlight }))
+        layers = ids.map(id => {
+          const area = mapCountry(geography, { id })
+          return { area, color: colorFor(area) }
+        })
+        update()
+      },
+      setLayers(selected) {
+        enabled = new Set(selected)
         update()
       },
       center(place) {

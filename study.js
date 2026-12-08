@@ -1,4 +1,5 @@
 import { countries } from './catalog.js'
+import { features } from './feature-catalog.js'
 
 export const regions = [
   { id: 'africa', name: 'Africa' },
@@ -11,6 +12,17 @@ export const regions = [
 
 export const regionById = new Map(regions.map(region => [region.id, region]))
 export const countryById = new Map(countries.map(country => [country.id, country]))
+export const placeById = new Map([...countries, ...features].map(place => [place.id, place]))
+export const featureDecks = [
+  { id: 'states', name: 'U.S. states', unit: 'state', plural: 'states' },
+  { id: 'oceans', name: 'Oceans', unit: 'ocean', plural: 'oceans' },
+  { id: 'seas', name: 'Seas & gulfs', unit: 'body of water', plural: 'bodies of water' },
+  { id: 'lakes', name: 'Major lakes', unit: 'lake', plural: 'lakes' },
+]
+export const featureDeckById = new Map(featureDecks.map(deck => [deck.id, deck]))
+export const featuresByDeck = new Map(featureDecks.map(({ id }) => [
+  id, features.filter(feature => feature.category === id),
+]))
 export const countriesByRegion = new Map(regions.map(({ id }) => [
   id, countries.filter(country => country.region === id),
 ]))
@@ -28,6 +40,42 @@ export const oneDayBlockSize = 12
 const firstSameDayGap = 20 * 60_000
 const secondSameDayGap = 120 * 60_000
 
+function deckFor(scope) {
+  return featuresByDeck.get(scope) ?? countriesByRegion.get(scope) ?? worldOrder
+}
+
+export function cardsFor(state, scope) {
+  return featureDeckById.has(scope) ? (state.featureCards ?? {}) : state.cards
+}
+
+function reviewPriority(card, today) {
+  const interval = card.intervalDays ?? intervals[Math.max(0, card.stage - 1)]
+  return (today - card.due) / interval + (card.difficulty ?? 0)
+}
+
+function pairConfusions(ids, cards) {
+  const remaining = new Set(ids)
+  const ordered = []
+  for (const id of ids) {
+    if (!remaining.delete(id)) continue
+    ordered.push(id)
+    let partner
+    let strongest = 0
+    for (const candidate of remaining) {
+      const confusion = (cards[id].confusions?.[candidate] ?? 0) + (cards[candidate].confusions?.[id] ?? 0)
+      if (confusion > strongest) {
+        partner = candidate
+        strongest = confusion
+      }
+    }
+    if (partner) {
+      ordered.push(partner)
+      remaining.delete(partner)
+    }
+  }
+  return ordered
+}
+
 export function dayNumber(date = new Date()) {
   return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000
 }
@@ -38,7 +86,7 @@ export function formatDay(day, options = { month: 'short', day: 'numeric' }) {
 }
 
 export function newState() {
-  return { version: 1, cards: {}, plans: {}, session: null }
+  return { version: 1, cards: {}, featureCards: {}, plans: {}, session: null }
 }
 
 export function pace(days) {
@@ -68,7 +116,7 @@ export function planNew(plan, cards, today) {
 export function savePlan(state, region, plan, today) {
   state.plans[region] = plan
   const session = state.session
-  if (!session?.steps.length) return
+  if (!session?.steps.length || featureDeckById.has(session.scope)) return
 
   const queue = queueFor(state, session.scope, today)
   const available = new Set(queue.fresh)
@@ -90,8 +138,9 @@ export function savePlan(state, region, plan, today) {
 }
 
 export function progress(state, scope) {
-  const deck = countriesByRegion.get(scope) ?? countries
-  const records = deck.map(country => state.cards[country.id]).filter(Boolean)
+  const deck = deckFor(scope)
+  const cards = cardsFor(state, scope)
+  const records = deck.map(place => cards[place.id]).filter(Boolean)
   return {
     total: deck.length,
     seen: records.length,
@@ -100,49 +149,52 @@ export function progress(state, scope) {
 }
 
 export function queueFor(state, scope, today, now = Date.now()) {
-  const deck = countriesByRegion.get(scope) ?? worldOrder
+  const deck = deckFor(scope)
+  const cards = cardsFor(state, scope)
   const regularDue = deck
-    .filter(({ id }) => state.cards[id]?.due <= today)
-    .sort((a, b) => state.cards[a.id].due - state.cards[b.id].due)
+    .filter(({ id }) => cards[id]?.due <= today)
+    .sort((a, b) => reviewPriority(cards[b.id], today) - reviewPriority(cards[a.id], today) ||
+      cards[a.id].due - cards[b.id].due)
     .map(({ id }) => id)
-  const plans = scope ? [state.plans[scope] ?? state.plans.world].filter(Boolean) : Object.values(state.plans)
-  const scheduled = plans.map(plan => ({ plan, ids: planNew(plan, state.cards, today) }))
+  const plans = featureDeckById.has(scope) ? [] :
+    scope ? [state.plans[scope] ?? state.plans.world].filter(Boolean) : Object.values(state.plans)
+  const scheduled = plans.map(plan => ({ plan, ids: planNew(plan, cards, today) }))
   const planned = new Set(scheduled.flatMap(({ ids }) => ids))
   const oneDayPlans = scheduled.filter(({ plan }) => plan.days === 1 && plan.start === today)
   const oneDay = new Set(oneDayPlans.flatMap(({ ids }) => ids))
   const sameDay = new Set(deck.filter(({ id }) => {
-    const card = state.cards[id]
+    const card = cards[id]
     return card?.due > today && card.sameDay?.day === today &&
       Number.isFinite(card.sameDay.readyAt) && card.sameDay.readyAt <= now
   }).map(({ id }) => id))
   const shortBlock = oneDayPlans.length > 0 || sameDay.size > 0 ||
     scheduled.some(({ plan, ids }) => plan.days === 1 && ids.length)
-  const allDue = [...sameDay, ...regularDue]
+  const allDue = pairConfusions([...sameDay, ...regularDue], cards)
   const due = shortBlock ? allDue.slice(0, oneDayBlockSize) : allDue
-  const hasUnfinishedPlan = plans.some(plan => plan.ids.some(id => !state.cards[id]))
+  const hasUnfinishedPlan = plans.some(plan => plan.ids.some(id => !cards[id]))
   const introduced = deck.filter(({ id }) => (
-    state.cards[id]?.introduced === today && !state.cards[id].planned
+    cards[id]?.introduced === today && !cards[id].planned
   )).length
-  const available = Math.max(0, dailyNew - introduced)
+  const available = Math.max(0, dailyNew - introduced - Math.floor(regularDue.length / 4))
   const plannedHere = deck.filter(({ id }) => planned.has(id)).map(({ id }) => id)
   const availableNew = hasUnfinishedPlan
     ? [...plannedHere.filter(id => oneDay.has(id)), ...plannedHere.filter(id => !oneDay.has(id))]
-    : deck.filter(({ id }) => !state.cards[id]).slice(0, available).map(({ id }) => id)
+    : deck.filter(({ id }) => !cards[id]).slice(0, available).map(({ id }) => id)
   const fresh = shortBlock ? availableNew.slice(0, oneDayBlockSize) : availableNew
   return { due, fresh, planned, oneDay, sameDay, shortBlock }
 }
 
 export function nextSameDayReview(state, scope, today, now = Date.now()) {
-  const deck = countriesByRegion.get(scope) ?? countries
-  const next = Math.min(...deck.map(({ id }) => state.cards[id]?.sameDay)
+  const cards = cardsFor(state, scope)
+  const next = Math.min(...deckFor(scope).map(({ id }) => cards[id]?.sameDay)
     .filter(review => review?.day === today && review.readyAt > now)
     .map(review => review.readyAt))
   return Number.isFinite(next) ? next : null
 }
 
 export function nextReview(state, scope, today) {
-  const deck = countriesByRegion.get(scope) ?? countries
-  const next = Math.min(...deck.map(({ id }) => state.cards[id]?.due ?? Infinity)
+  const cards = cardsFor(state, scope)
+  const next = Math.min(...deckFor(scope).map(({ id }) => cards[id]?.due ?? Infinity)
     .filter(day => day > today))
   return Number.isFinite(next) ? next : null
 }
@@ -166,20 +218,53 @@ export function beginSession(scope, queue) {
 export function introduce(state, today) {
   const session = state.session
   const { id, planned, oneDay } = session.steps.shift()
-  if (state.cards[id]) return
-  state.cards[id] = { introduced: today, due: today, stage: 0, planned }
-  if (oneDay) state.cards[id].sameDay = { day: today, round: 0, readyAt: null }
+  if (featureDeckById.has(session.scope)) state.featureCards ??= {}
+  const cards = cardsFor(state, session.scope)
+  if (cards[id]) return
+  cards[id] = { introduced: today, due: today, stage: 0, planned }
+  if (oneDay) cards[id].sameDay = { day: today, round: 0, readyAt: null }
+}
+
+function updateSpacing(card, today, correct, spaced) {
+  const previousInterval = card.intervalDays ?? intervals[Math.max(0, card.stage - 1)]
+  const previousDifficulty = card.difficulty ?? 0
+  let interval = previousInterval
+  if (!correct) {
+    card.stage = 0
+    card.difficulty = Math.min(1, previousDifficulty + 0.55)
+    interval = 1
+  } else if (spaced) {
+    card.stage = Math.min(card.stage + 1, intervals.length)
+    card.difficulty = previousDifficulty * 0.75
+    const standard = intervals[card.stage - 1]
+    const elapsed = today - (card.lastReviewDay ?? today)
+    const longerGap = Math.round(Math.min(elapsed, previousInterval * 2) * 1.4)
+    const adjustedGap = Math.round(Math.max(standard, longerGap) * (1 - 0.65 * card.difficulty))
+    interval = card.stage === 1 ? 1 : Math.min(180, Math.max(1, adjustedGap))
+  } else if (card.stage === 0) {
+    card.stage = 1
+    interval = 1
+  }
+
+  card.intervalDays = interval
+  if (spaced) card.lastReviewDay = today
+  if (!correct || spaced || card.due <= today) card.due = today + interval
+  return card.due - today
 }
 
 export function recall(state, answer, today, now = Date.now()) {
   const session = state.session
   const { id, retry, sameDay } = session.steps[0]
-  const card = state.cards[id]
+  const card = cardsFor(state, session.scope)[id]
   const correct = answer.grade !== 'incorrect'
   const withinDay = sameDay && card.introduced === today
-  const stage = correct ? Math.min(card.stage + (withinDay && card.stage ? 0 : 1), intervals.length) : 0
-  const interval = intervals[Math.max(0, stage - 1)]
-  Object.assign(card, { stage, due: today + interval })
+  const spaced = !withinDay && !retry && card.lastReviewDay !== today
+  const interval = updateSpacing(card, today, correct, spaced)
+  const guess = answer.countryId ?? answer.featureId
+  if (!correct && guess) {
+    card.confusions ??= {}
+    card.confusions[guess] = (card.confusions[guess] ?? 0) + 1
+  }
   const checkpoint = card.sameDay
   if (checkpoint && !retry) {
     const delay = withinDay ? secondSameDayGap : firstSameDayGap
@@ -193,12 +278,17 @@ export function recall(state, answer, today, now = Date.now()) {
   }
   session.results[id] = correct
   if (!retry) session.recalled[id] = true
-  if (!correct && !retry) {
-    session.steps.splice(Math.min(4, session.steps.length), 0, { id, kind: 'recall', retry: true, sameDay })
+  const retryNumber = session.steps[0].retryNumber ?? Number(Boolean(retry))
+  const retryScheduled = !correct && retryNumber < 2
+  if (retryScheduled) {
+    session.steps.splice(Math.min(4, session.steps.length), 0, {
+      id, kind: 'recall', retry: true, retryNumber: retryNumber + 1, sameDay,
+    })
     session.retries++
   }
   session.feedback = { correct, corrected: answer.grade === 'corrected', interval }
-  if (!correct && answer.countryId) session.feedback.guess = answer.countryId
+  if (!correct && guess) session.feedback.guess = guess
+  if (retryScheduled) session.feedback.retryScheduled = true
 }
 
 function normalize(text) {
@@ -206,8 +296,8 @@ function normalize(text) {
     .replace(/\p{M}/gu, '').replace(/&/g, 'and').replace(/[^a-z]/g, '')
 }
 
-const answerNames = new Map(countries.map(({ id, name, aliases }) => [
-  id, [name, ...aliases].map(normalize),
+const answerNames = new Map([['countries', countries], ...featuresByDeck].map(([category, places]) => [
+  category, new Map(places.map(({ id, name, aliases }) => [id, [name, ...aliases].map(normalize)])),
 ]))
 
 function oneEditAway(first, second) {
@@ -223,25 +313,27 @@ function oneEditAway(first, second) {
     short.slice(index + 2) === long.slice(index + 2)
 }
 
-export function gradeAnswer(guess, country) {
+export function gradeAnswer(guess, place) {
+  const namesById = answerNames.get(place.category ?? 'countries')
+  const idField = place.category ? 'featureId' : 'countryId'
   const normalized = normalize(guess)
   const candidates = normalized.startsWith('the') ? [normalized, normalized.slice(3)] : [normalized]
-  if (candidates.some(answer => answerNames.get(country.id).includes(answer))) {
+  if (candidates.some(answer => namesById.get(place.id).includes(answer))) {
     return { grade: 'correct' }
   }
 
-  for (const [id, names] of answerNames) {
-    if (candidates.some(answer => names.includes(answer))) return { grade: 'incorrect', countryId: id }
+  for (const [id, names] of namesById) {
+    if (candidates.some(answer => names.includes(answer))) return { grade: 'incorrect', [idField]: id }
   }
 
   let correction
-  for (const [id, names] of answerNames) {
+  for (const [id, names] of namesById) {
     if (!candidates.some(answer => answer.length >= 3 &&
         names.some(name => name.length >= 4 && oneEditAway(answer, name)))) continue
     if (correction) return { grade: 'incorrect' }
     correction = id
   }
-  if (correction === country.id) return { grade: 'corrected' }
-  if (correction) return { grade: 'incorrect', countryId: correction }
+  if (correction === place.id) return { grade: 'corrected' }
+  if (correction) return { grade: 'incorrect', [idField]: correction }
   return { grade: 'incorrect' }
 }

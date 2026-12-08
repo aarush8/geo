@@ -2,8 +2,10 @@ import {
   regions, regionById, countryById, countriesByRegion, dayNumber, formatDay,
   newState, pace, makePlan, planQuota, savePlan, progress, queueFor, nextReview, beginSession,
   introduce, recall, gradeAnswer, oneDayBlockSize, nextSameDayReview,
+  cardsFor, featureDecks, featureDeckById, featuresByDeck, placeById,
 } from './study.js'
 import { getGeography, paintMap } from './map.js'
+import { setupMapFocus, typeIntoMapInput } from './map-layout.js'
 import { mountExplore } from './explore.js'
 import {
   countActivity, logActivity, logPromptActivity, noteAnswerEdit, noteMapReady, readActivity, showPrompt,
@@ -15,6 +17,9 @@ const todayTemplate = main.innerHTML
 const dialog = document.querySelector('#plan-dialog')
 const planForm = document.querySelector('#plan-form')
 const dateLabel = document.querySelector('#today-date')
+const mapFocus = setupMapFocus(main, enabled => {
+  logActivity('map_focus_changed', { enabled, route: main.dataset.page })
+})
 let state = readState()
 let today = dayNumber()
 let focusReturn
@@ -31,6 +36,11 @@ const heading = (title, copy = '') => `<div class="page-heading"><h1>${title}</h
 const back = (href, label) => `<a class="back-link" href="${href}">${icon('back')}${label}</a>`
 const reviewLabel = day => day === today ? 'Due today' : day < today ? 'Review overdue' : `Review ${formatDay(day)}`
 const planName = id => id === 'world' ? 'All continents' : regionById.get(id)?.name
+const scopeName = id => featureDeckById.get(id)?.name ?? planName(id) ?? 'World'
+const placeCount = (scope, number) => {
+  const deck = featureDeckById.get(scope)
+  return deck ? `${number} ${number === 1 ? deck.unit : deck.plural}` : countryCount(number)
+}
 const formatTime = time => new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(time)
 
 function readState() {
@@ -62,6 +72,7 @@ function save() {
 
 function readRoute() {
   const [route, id] = (location.hash.slice(1) || 'today').split('/')
+  if (route === 'features') return [route, featureDeckById.has(id) ? id : undefined]
   return ['today', 'continents', 'plans', 'method', 'practice', 'data', 'explore'].includes(route)
     ? [route, regionById.has(id) || (route === 'plans' && id === 'world') ? id : undefined] : ['today']
 }
@@ -73,6 +84,10 @@ function go(route) {
 
 function activeSession() {
   return state.session?.steps.length ? state.session : null
+}
+
+function canResume(session, scope) {
+  return session && (scope ? session.scope === scope : !featureDeckById.has(session.scope))
 }
 
 function identifySession(session, startedAtMs = null) {
@@ -96,7 +111,7 @@ function sessionActivity(session) {
 
 function startButton(scope, queue) {
   const session = activeSession()
-  const resume = session && (!scope || session.scope === scope)
+  const resume = canResume(session, scope)
   if (!(resume || queue.due.length || queue.fresh.length)) return ''
   return `<button class="button button-primary" type="button" data-action="start" data-region="${scope || ''}">
     ${resume ? 'Resume practice' : 'Start practice'} ${icon('arrow')}</button>`
@@ -125,10 +140,11 @@ function regionRows() {
 function renderToday() {
   main.innerHTML = todayTemplate
   const queue = queueFor(state, undefined, today)
-  const session = activeSession()
+  const current = activeSession()
+  const session = canResume(current) ? current : null
   const intro = main.querySelector('.practice-intro')
   if (session) {
-    const area = planName(session.scope) || 'World'
+    const area = scopeName(session.scope)
     const seen = Object.keys(session.recalled).length
     intro.querySelector('p').textContent =
       `${area} session in progress. ${seen} of ${session.newCount + session.reviewCount} countries practiced.`
@@ -185,6 +201,37 @@ function renderContinents(id) {
       <ul class="country-list">${list.map(country => {
         const card = state.cards[country.id]
         return `<li><span>${country.name}</span><span>${card ? reviewLabel(card.due) : 'New'}</span></li>`
+      }).join('')}</ul>
+    </section>`
+}
+
+function renderFeatures(id) {
+  if (!id) {
+    main.innerHTML = heading('Geographic features', 'Practice a feature deck. Each deck keeps its own reviews.') +
+      `<div class="plain-list">${featureDecks.map(deck => {
+        const { seen, total } = progress(state, deck.id)
+        return `<a href="#features/${deck.id}" class="plan-summary-row"><strong>${deck.name}</strong>
+          <span>${seen} of ${total} introduced</span>${icon('chevron')}</a>`
+      }).join('')}</div>`
+    return
+  }
+
+  const deck = featureDeckById.get(id)
+  const stats = progress(state, id)
+  const queue = queueFor(state, id, today)
+  const cards = cardsFor(state, id)
+  const list = [...featuresByDeck.get(id)].sort((a, b) => a.name.localeCompare(b.name))
+  main.innerHTML = `${back('#features', 'All features')}${heading(deck.name, placeCount(id, stats.total))}
+    <section class="plan-panel">
+      <h2>Practice</h2>
+      <p>${plural(queue.due.length, 'review')} due · ${placeCount(id, queue.fresh.length)} to learn</p>
+      <div class="button-row">${startButton(id, queue) || `<span class="muted">${emptyQueueCopy(id)}</span>`}</div>
+    </section>
+    <section class="country-section">
+      <div class="section-heading"><h2>Deck contents</h2><p>${stats.seen} introduced · ${stats.retained} recalled three times in a row</p></div>
+      <ul class="country-list">${list.map(place => {
+        const card = cards[place.id]
+        return `<li><span>${place.name}</span><span>${card ? reviewLabel(card.due) : 'New'}</span></li>`
       }).join('')}</ul>
     </section>`
 }
@@ -255,18 +302,25 @@ function renderMethod() {
     <div class="method-list">
       <section>
         <h2>Recall the name from a map</h2>
-        <p>After a short introduction, type the country’s name from memory. Repeated retrieval improved later recall in Karpicke and Roediger’s vocabulary experiments.</p>
-        <a class="text-link" href="https://doi.org/10.1126/science.1152408" target="_blank" rel="noreferrer">Karpicke &amp; Roediger, 2008 ${icon('external')}</a>
+        <p>Study a few places, then type each name from memory. Map-learning experiments found that trying to recall places or missing features improved later map recall compared with spending the same time studying the map.</p>
+        <div class="source-links">
+          <a class="text-link" href="https://pubmed.ncbi.nlm.nih.gov/17874591/" target="_blank" rel="noreferrer">Carpenter &amp; Pashler, 2007 ${icon('external')}</a>
+          <a class="text-link" href="https://pubmed.ncbi.nlm.nih.gov/20053059/" target="_blank" rel="noreferrer">Rohrer et al., 2010 ${icon('external')}</a>
+        </div>
       </section>
       <section>
-        <h2>Space out your reviews</h2>
-        <p>Each successful recall moves the next review farther out. Meridian uses gaps of 1, 3, 7, 14, 30, and 60 days. A large review of memory experiments found that spacing study across sessions helps retention.</p>
-        <a class="text-link" href="https://pubmed.ncbi.nlm.nih.gov/16719566/" target="_blank" rel="noreferrer">Cepeda et al., 2006 ${icon('external')}</a>
+        <h2>Review the places you’re likely to forget</h2>
+        <p>Overdue and difficult places come first. Correct recalls across days lengthen a place’s review gap, especially if you remembered it after a long wait. Misses bring it back tomorrow and shorten its next few gaps. The starting schedule uses 1, 3, 7, 14, 30, and 60 days, adjusted from your answers. Research supports spacing and shows the best gap depends on how long you need to remember the material.</p>
+        <a class="text-link" href="https://digitalcommons.usf.edu/psy_facpub/1766/" target="_blank" rel="noreferrer">Cepeda et al., 2008 ${icon('external')}</a>
       </section>
       <section>
         <h2>See the answer and try again</h2>
-        <p>When you miss a country, you see its name and get another attempt later in the session. It comes back tomorrow. Experiments on word learning found that showing the correct answer after an error improved later recall.</p>
-        <a class="text-link" href="https://pubmed.ncbi.nlm.nih.gov/15641900/" target="_blank" rel="noreferrer">Pashler et al., 2005 ${icon('external')}</a>
+        <p>A miss shows the answer and adds up to two retries, with other prompts in between when possible. If you confuse two places, Meridian puts their reviews together when both are due. Successful retries build recall within a session. Each day counts once toward the longer review intervals.</p>
+        <div class="source-links">
+          <a class="text-link" href="https://pubmed.ncbi.nlm.nih.gov/15641900/" target="_blank" rel="noreferrer">Pashler et al., 2005 ${icon('external')}</a>
+          <a class="text-link" href="https://pubmed.ncbi.nlm.nih.gov/21707204/" target="_blank" rel="noreferrer">Rawson &amp; Dunlosky, 2011 ${icon('external')}</a>
+          <a class="text-link" href="https://pubmed.ncbi.nlm.nih.gov/31556629/" target="_blank" rel="noreferrer">Brunmair &amp; Richter, 2019 ${icon('external')}</a>
+        </div>
       </section>
       <section>
         <h2>Study across one day</h2>
@@ -275,7 +329,7 @@ function renderMethod() {
       </section>
       <section>
         <h2>Country coverage</h2>
-        <p>The decks cover 193 UN members, Palestine, and Vatican City across six inhabited continents. North America includes Central America and the Caribbean. Continental assignments follow UN M49 groupings. Map boundaries use Natural Earth.</p>
+        <p>The country decks cover 193 UN members, Palestine, and Vatican City across six inhabited continents. Separate decks cover all 50 U.S. states, the five oceans, and selected seas, gulfs, and lakes. Continental assignments follow UN M49. Map shapes and approximate marine areas use Natural Earth.</p>
         <div class="source-links">
           <a class="text-link" href="https://unstats.un.org/unsd/methodology/m49/overview/" target="_blank" rel="noreferrer">UN M49 ${icon('external')}</a>
           <a class="text-link" href="https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-admin-0-countries/" target="_blank" rel="noreferrer">Natural Earth ${icon('external')}</a>
@@ -303,12 +357,13 @@ function renderData() {
 
 function renderExplore() {
   const pins = state.explorePins ?? []
+  const layers = state.exploreLayers ?? ['countries']
   if (explorer) {
-    explorer.syncPins(pins)
+    explorer.sync(pins, layers)
     return
   }
-  explorer = mountExplore(main, pins, saved => {
-    state.explorePins = saved
+  explorer = mountExplore(main, { pins, layers }, settings => {
+    Object.assign(state, settings)
     save()
   })
 }
@@ -327,6 +382,7 @@ async function exportData(button) {
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       progress: progressSnapshot,
       countries: [...countryById.values()],
+      features: [...featuresByDeck.values()].flat(),
       ...activity,
     })
     const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
@@ -350,7 +406,7 @@ async function exportData(button) {
 function loadPracticeMap(country, showName, guess) {
   const element = document.querySelector('#study-map')
   const view = practiceView
-  getGeography().then(geography => {
+  getGeography(Boolean(country.category)).then(geography => {
     if (!element.isConnected) return
     paintMap(element, geography, country, showName, view, guess, ({ kind, ...details }) => {
       if (!element.isConnected) return
@@ -368,8 +424,9 @@ function loadPracticeMap(country, showName, guess) {
 function renderPractice() {
   const session = state.session
   const scope = session?.scope
-  const home = scope === 'world' ? '#plans/world' : scope ? '#continents/' + scope : '#today'
-  const regionName = planName(scope) || 'World'
+  const deck = featureDeckById.get(scope)
+  const home = deck ? '#features/' + scope : scope === 'world' ? '#plans/world' : scope ? '#continents/' + scope : '#today'
+  const regionName = scopeName(scope)
   if (!session) {
     showPrompt(null, 'no_session')
     main.innerHTML = heading('Practice', 'Start a session from Today or choose a continent.') +
@@ -384,10 +441,10 @@ function renderPractice() {
     showPrompt(null, 'session_complete')
     const correct = Object.values(session.results).filter(Boolean).length
     const queue = queueFor(state, scope, today)
-    main.innerHTML = `${heading('Session complete', `${regionName} · ${countryCount(count)} practiced`)}
+    main.innerHTML = `${heading('Session complete', `${regionName} · ${placeCount(scope, count)} practiced`)}
       <section class="plan-panel completion">
         <h2>${correct} of ${count} recalled</h2>
-        <p>${session.retries > 0 ? `You retried ${countryCount(session.retries)}. ` : ''}${emptyQueueCopy(scope)}</p>
+        <p>${session.retries > 0 ? `${session.retries} ${session.retries === 1 ? 'retry' : 'retries'}. ` : ''}${emptyQueueCopy(scope)}</p>
         ${session.shortBlock && queue.fresh.length ? '<p>Take a short break before your next block.</p>' : ''}
         <div class="button-row">
           <a href="${home}" class="button button-${queue.fresh.length || queue.due.length ? 'outline' : 'primary'}">${scope ? 'Back to ' + regionName : 'Back to Today'}</a>
@@ -402,47 +459,49 @@ function renderPractice() {
     save()
     logActivity('existing_session_tracked', sessionActivity(session))
   }
-  const country = countryById.get(item.id)
+  const country = placeById.get(item.id)
   const learn = item.kind === 'learn'
   const feedback = session.feedback
-  const guess = countryById.get(feedback?.guess)
-  const checkpoint = state.cards[country.id]?.sameDay
+  const guess = placeById.get(feedback?.guess)
+  const card = cardsFor(state, scope)[country.id]
+  const checkpoint = card?.sameDay
   const reviewTime = checkpoint?.day === today ? checkpoint.readyAt : null
+  const willRetry = feedback?.retryScheduled ?? (!feedback?.correct && session.steps.slice(1).some(step => step.id === item.id && step.retry))
   showPrompt({
     promptId: `${session.id}:${session.stepIndex}:${item.id}:${item.kind}:${Boolean(item.retry)}`,
     sessionId: session.id,
     stepIndex: session.stepIndex,
     scope: scope ?? 'world',
     phase: feedback ? 'feedback' : learn ? 'introduction' : 'recall',
-    countryId: item.id,
-    countryName: country.name,
-    continent: country.region,
+    ...(deck ? { featureId: item.id, featureName: country.name, featureDeck: deck.id } :
+      { countryId: item.id, countryName: country.name, continent: country.region }),
     retry: Boolean(item.retry),
     sameDayReview: Boolean(item.sameDay),
     planIntroduction: Boolean(item.planned),
-    countryState: state.cards[item.id] ?? null,
+    [deck ? 'featureState' : 'countryState']: card ?? null,
   })
   main.innerHTML = `${back(home, scope ? regionName : 'Today')}
     <div class="session-heading">
-      <h1>${learn ? 'Study the map' : 'Name the highlighted country'}</h1>
-      <div class="session-progress"><span>${practiced} / ${count} practiced</span><progress value="${practiced}" max="${count}" aria-label="Countries practiced"></progress></div>
+      <h1>${learn ? 'Study the map' : `Name the highlighted ${deck?.unit ?? 'country'}`}</h1>
+      <div class="session-progress"><span>${practiced} / ${count} practiced</span><progress value="${practiced}" max="${count}" aria-label="Items practiced"></progress></div>
     </div>
     <div class="exercise">
       <div class="study-map" id="study-map"><span class="muted">Loading map…</span></div>
       <div class="exercise-controls">
-        ${learn ? `<div class="answer-display"><span class="muted">${regionById.get(country.region).name}</span><h2>${country.name}</h2>
-          <p>Notice its outline and where it sits.</p></div>
+        ${learn ? `<div class="answer-display"><span class="muted">${deck?.name ?? regionById.get(country.region).name}</span><h2>${country.name}</h2>
+          <p>${deck?.id === 'oceans' ? 'Notice which continents border it.' : 'Notice its outline and where it sits.'}</p></div>
           <button type="button" class="button button-primary" data-action="introduce" data-step="${country.id}">Continue ${icon('arrow')}</button>`
           : feedback ? `<div class="answer-display" role="status">
             <span class="${feedback.correct ? 'correct-text' : 'missed-text'}">${feedback.corrected ? 'Correct · typo fixed' : feedback.correct ? 'Correct' : 'Answer'}</span>
             <h2>${country.name}</h2>
             ${guess ? `<p class="wrong-guess"><span aria-hidden="true"></span>You guessed ${guess.name}.</p>` : ''}
             <p>${reviewTime > Date.now() ? `Next review today at ${formatTime(reviewTime)}.` :
-              `Next review in ${plural(feedback.interval, 'day')}.`}${!feedback.correct && !item.retry ? ' You’ll also retry this session.' : ''}</p>
+              `Next review in ${plural(feedback.interval, 'day')}.`}${willRetry ? ' You’ll also retry this session.' : ''}</p>
           </div><button type="button" class="button button-primary" data-action="continue" data-step="${country.id}">Continue ${icon('arrow')}</button>`
           : `<form id="answer-form" class="answer-form" data-step="${country.id}">
-            <label class="sr-only" for="answer">Country name</label>
-            <input id="answer" name="answer" type="text" placeholder="Country name" required maxlength="100" autocomplete="off" autocapitalize="words" spellcheck="false">
+            <label class="sr-only" for="answer">${deck ? 'Place name' : 'Country name'}</label>
+            <input id="answer" name="answer" type="text" placeholder="${deck ? 'Place name' : 'Country name'}" required maxlength="100" autocomplete="off"
+              autocapitalize="words" spellcheck="false" enterkeyhint="go" data-map-input>
             <button class="button button-primary" type="submit">Check answer</button>
             <button class="button button-text reveal-button" type="button" data-action="reveal" data-step="${country.id}">Show answer</button>
           </form>`}
@@ -462,7 +521,8 @@ function render(focus = false) {
   if (route !== 'practice') showPrompt(null, 'left_practice')
   if (route !== 'explore') explorer = undefined
   const scope = state.session?.scope
-  const nav = route === 'practice' ? (scope === 'world' ? 'plans' : scope ? 'continents' : 'today') : route
+  const nav = route === 'practice'
+    ? (featureDeckById.has(scope) ? 'features' : scope === 'world' ? 'plans' : scope ? 'continents' : 'today') : route
   for (const link of document.querySelectorAll('[data-nav]')) {
     if (link.dataset.nav === nav) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
@@ -472,9 +532,10 @@ function render(focus = false) {
   main.dataset.page = route
   const views = {
     today: renderToday, continents: renderContinents, plans: renderPlans,
-    method: renderMethod, practice: renderPractice, data: renderData, explore: renderExplore,
+    method: renderMethod, practice: renderPractice, data: renderData, explore: renderExplore, features: renderFeatures,
   }
   views[route](id)
+  if (mapFocus.active() && !main.querySelector('.study-map')) mapFocus.exit()
   clearTimeout(reviewTimer)
   const next = nextSameDayReview(state, undefined, today)
   if (next !== null && (route !== 'practice' || !activeSession())) {
@@ -539,7 +600,7 @@ function openPlan(region, trigger) {
 
 function startPractice(scope) {
   const session = activeSession()
-  if (session && (!scope || session.scope === scope)) {
+  if (canResume(session, scope)) {
     if (!session.id) {
       identifySession(session)
       save()
@@ -554,7 +615,7 @@ function startPractice(scope) {
     render()
     return
   }
-  if (session && !window.confirm('Switch practice decks? Completed answers and countries you’ve seen will stay saved.')) return
+  if (session && !window.confirm('Switch practice decks? Completed answers and places you’ve seen will stay saved.')) return
   if (session) {
     identifySession(session)
     logActivity('session_replaced', { ...sessionActivity(session), reason: 'switched_decks' })
@@ -563,8 +624,8 @@ function startPractice(scope) {
   identifySession(state.session, Date.now())
   logActivity('session_started', {
     ...sessionActivity(state.session),
-    reviewCountryIds: queue.due,
-    newCountryIds: queue.fresh,
+    [featureDeckById.has(scope) ? 'reviewFeatureIds' : 'reviewCountryIds']: queue.due,
+    [featureDeckById.has(scope) ? 'newFeatureIds' : 'newCountryIds']: queue.fresh,
     sameDayReviewIds: queue.due.filter(id => queue.sameDay.has(id)),
     planCountryIds: queue.fresh.filter(id => queue.planned.has(id)),
   })
@@ -578,16 +639,19 @@ function submitRecall(rawAnswer, revealed = false) {
   const id = session.steps[0].id
   const now = new Date()
   const localDay = dayNumber(now)
-  const before = structuredClone(state.cards[id])
-  const grade = revealed ? { grade: 'incorrect' } : gradeAnswer(rawAnswer, countryById.get(id))
+  const cards = cardsFor(state, session.scope)
+  const subject = featureDeckById.has(session.scope) ? 'feature' : 'country'
+  const before = structuredClone(cards[id])
+  const grade = revealed ? { grade: 'incorrect' } : gradeAnswer(rawAnswer, placeById.get(id))
   recall(state, grade, localDay, now.getTime())
   logPromptActivity(revealed ? 'answer_revealed' : 'answer_submitted', {
     rawAnswer,
     grade: grade.grade,
-    recognizedCountryId: session.feedback.guess ?? (session.feedback.correct ? id : null),
+    [subject === 'feature' ? 'recognizedFeatureId' : 'recognizedCountryId']:
+      session.feedback.guess ?? (session.feedback.correct ? id : null),
     feedback: session.feedback,
-    countryStateBefore: before,
-    countryStateAfter: state.cards[id],
+    [`${subject}StateBefore`]: before,
+    [`${subject}StateAfter`]: cards[id],
   })
 }
 
@@ -596,7 +660,8 @@ function performStudyAction(action, id) {
   if (session?.steps[0]?.id !== id) return
   if (action === 'introduce' && session.steps[0].kind === 'learn') {
     introduce(state, dayNumber())
-    logPromptActivity('introduction_completed', { countryStateAfter: state.cards[id] })
+    const key = featureDeckById.has(session.scope) ? 'featureStateAfter' : 'countryStateAfter'
+    logPromptActivity('introduction_completed', { [key]: cardsFor(state, session.scope)[id] })
     session.stepIndex++
     practiceView = {}
   } else if (action === 'continue' && session.feedback) {
@@ -625,6 +690,7 @@ document.addEventListener('click', event => {
   if (action === 'new-plan') openPlan(region, button)
   else if (action === 'close-dialog') dialog.close()
   else if (action === 'start') startPractice(region)
+  else if (action === 'toggle-map-focus') mapFocus.toggle()
   else if (action === 'export-data') exportData(button)
   else if (action === 'retry-map') {
     logPromptActivity('map_retry_requested')
@@ -636,6 +702,10 @@ document.addEventListener('click', event => {
     save()
     go('plans')
   } else if (step) performStudyAction(action, step)
+})
+
+document.addEventListener('keydown', event => {
+  if (!dialog.open) typeIntoMapInput(event, main)
 })
 
 document.addEventListener('submit', event => {
@@ -725,6 +795,7 @@ logActivity('app_opened', {
   viewportWidth: window.innerWidth,
   viewportHeight: window.innerHeight,
   currentCardCount: Object.keys(state.cards).length,
+  currentFeatureCardCount: Object.keys(state.featureCards ?? {}).length,
   currentPlanCount: Object.keys(state.plans).length,
   activeSessionId: activeSession()?.id ?? null,
 })

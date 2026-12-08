@@ -16,9 +16,13 @@ Open [http://127.0.0.1:4173](http://127.0.0.1:4173). The app uses bundled maps a
 
 Start daily practice from **Today**, or open **Continents** to study a single deck. You’ll review countries that are due, see the names and locations of new countries, then recall their names from the map. A small, unambiguous typo counts as correct. If you guess a different country, the map shows your guess in red and the answer in green. A missed answer gets one retry in the same session.
 
-Drag the practice map to pan. Use the map buttons, mouse wheel, or a two-finger pinch to zoom. With the map focused, use the arrow keys to pan, + and − to zoom, and 0 to reset.
+Drag the practice map to pan. Use the map buttons, mouse wheel, or a two-finger pinch to zoom. With the map focused, use the arrow keys to pan, + and − to zoom, and 0 to reset. Drag the grip below the map to resize it. Double-click the grip or press Home on it to reset the height.
 
-Open **Explore** to use the map outside a practice session. Click or tap a country to show its name for four seconds. Right-click to pin its label, or use **Pin label** after selecting it. Use **Find** to zoom to a country by name and select a pinned name to return to it. Pins stay saved in this browser until you choose **Clear all**.
+Open **Explore** to use the map outside a practice session. Click or tap a country to show its name briefly. Right-click to pin its label, or use **Pin label** after selecting it. Use **Find** to zoom to a country by name and select a pinned name to return to it. Pins stay saved in this browser until you choose **Clear all**.
+
+Use **Features** to study the five oceans, 50 U.S. states, or selected seas, gulfs, and major lakes. Each deck has its own review queue and progress. Explore’s layer checkboxes can show any combination of countries, states, oceans, seas and gulfs, and lakes. Search and map selection follow the visible layers. Pins from hidden layers reappear when those layers are enabled again.
+
+Use the **Focus mode** button on any interactive map to fill the screen with the map and its controls below. Use **Exit focus mode** or Escape to return. On a desktop, typing also takes you straight to the practice answer or Explore search field.
 
 Choose **New plan** to study a continent or **All continents** over 1–365 days. Meridian distributes still-unseen countries across the introduction days and sets aside up to three final days for review on longer plans. Plans share country progress, and missed introductions carry forward. The target date is for coverage, and retention builds over subsequent reviews.
 
@@ -49,6 +53,9 @@ The existing custom domain on `aarush8.github.io` gives the new project the addr
 
 ## Learning research
 
-- **Spaced practice.** The app schedules successful recalls at increasing intervals and returns missed countries the next day. The 1, 3, 7, 14, 30, and 60-day intervals are Meridian’s defaults. [Cepeda et al., 2006](https://pubmed.ncbi.nlm.nih.gov/16719566/)
-- **Retrieval practice.** The learner types a country name from memory after seeing its location. [Karpicke and Roediger, 2008](https://doi.org/10.1126/science.1152408)
-- **Corrective feedback.** The app displays the correct answer and gives missed countries another retrieval attempt. [Pashler et al., 2005](https://pubmed.ncbi.nlm.nih.gov/15641900/)
+- **Spaced practice.** The scheduler ranks due cards by how overdue they are relative to their last interval and by how often the learner has missed them recently. Successful recall across days lengthens gaps. A miss resets the next review to tomorrow and makes the next few intervals shorter. The starting intervals and difficulty adjustments are app defaults. Spacing experiments show that useful gaps depend on the desired retention period. [Cepeda et al., 2008](https://digitalcommons.usf.edu/psy_facpub/1766/)
+- **Map-based retrieval.** The learner types a place’s name from memory after seeing its location. Controlled map-learning experiments found benefits from recall practice. [Carpenter and Pashler, 2007](https://pubmed.ncbi.nlm.nih.gov/17874591/) · [Rohrer et al., 2010](https://pubmed.ncbi.nlm.nih.gov/20053059/)
+- **Feedback and relearning.** The app displays the answer and schedules up to two retries per missed place in the session. A successfully recalled place goes back into the spaced schedule. Trials within one day don’t advance the multi-day streak. [Pashler et al., 2005](https://pubmed.ncbi.nlm.nih.gov/15641900/) · [Rawson and Dunlosky, 2011](https://pubmed.ncbi.nlm.nih.gov/21707204/)
+- **Reviewing confusions.** The scheduler brings two places together when the learner has confused them and both are due. Research on interleaved visual learning motivated this choice. [Brunmair and Richter, 2019](https://pubmed.ncbi.nlm.nih.gov/31556629/)
+
+Feature shapes use Natural Earth’s 10m Admin 1 and marine area data and 50m lakes. The marine outlines show approximate locations. [Admin 1 datasets](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/) · [Physical datasets](https://www.naturalearthdata.com/downloads/10m-physical-vectors/)

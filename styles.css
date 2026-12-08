@@ -27,6 +27,11 @@
   --map-water: #eaf1e8;
   --map-land: #b6cab9;
   --map-highlight: #39715a;
+  --map-water-highlight: #356776;
+  --map-layer-oceans: #d8e7e8;
+  --map-layer-seas: #b8d3d9;
+  --map-layer-lakes: #a7c8d0;
+  --map-layer-states: #a6bea9;
   --map-outline: #f4f7f2;
   --map-wrong: #a4463f;
   --ink: #1e2721;
@@ -337,22 +342,30 @@ progress::-moz-progress-bar { background: #5d896d; }
 .session-progress { display: grid; gap: 5px; min-width: 115px; color: var(--muted); font: 12px var(--font-mono); }
 .session-progress progress { width: 100%; }
 .exercise { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: hidden; }
-.study-map { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; min-height: clamp(175px, 47vw, 430px); background: var(--map-water); overflow: hidden; }
-.map-canvas { display: block; width: 100%; height: clamp(175px, 47vw, 430px); cursor: grab; touch-action: none; }
+.study-map { --default-map-height: clamp(175px, 47vw, 430px); --map-grip-height: 19px; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; min-height: var(--map-height, var(--default-map-height)); background: var(--map-water); overflow: hidden; }
+.map-canvas { display: block; width: 100%; height: var(--map-height, var(--default-map-height)); cursor: grab; touch-action: none; }
 .map-canvas:focus-visible { outline-offset: -3px; }
 .map-canvas.is-panning { cursor: grabbing; }
+.map-resize { display: grid; place-items: center; width: 100%; height: var(--map-grip-height); border-block: 1px solid var(--line); background: var(--green-light); cursor: ns-resize; touch-action: none; }
+.map-resize span { width: 28px; height: 4px; border-radius: 4px; background: #899e8d; }
+.map-resize:hover, .map-resize.is-resizing { background: var(--green-soft); }
+.map-resize:focus-visible { outline-offset: -3px; }
 .map-tools { position: absolute; top: 11px; right: 11px; display: grid; border: 1px solid #cdd9ce; border-radius: 6px; background: var(--surface); }
 .map-button { display: grid; place-items: center; width: 38px; height: 38px; border: 0; background: transparent; color: var(--green); }
 .map-button + .map-button { border-top: 1px solid var(--line-quiet); }
 .map-button:enabled:hover { background: var(--green-light); }
 .map-button:focus-visible { outline-offset: -2px; }
 .map-button .icon { width: 17px; height: 17px; }
+.map-button[aria-pressed="true"] { background: var(--green-soft); }
+.explore-layers { display: flex; flex-wrap: wrap; gap: 5px 14px; margin: 0; min-width: 0; padding: 8px 14px 11px; border: 0; border-bottom: 1px solid var(--line-quiet); }
+.explore-layers label { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 13px; cursor: pointer; }
+.explore-layers input { width: 16px; height: 16px; min-height: 0; margin: 0; accent-color: var(--green); }
 .explore-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; }
 .explore-search { display: flex; flex: 1 1 260px; gap: 7px; max-width: 345px; }
 .explore-search input { min-width: 0; flex: 1; }
 .explore-message { margin: 0; padding: 0 14px 10px; color: var(--muted); font-size: 14px; }
-.explore-map { min-height: clamp(255px, 66vw, 530px); border-block: 1px solid var(--line-quiet); }
-.explore-map .map-canvas { height: clamp(255px, 66vw, 530px); }
+.explore-map { --default-map-height: clamp(255px, 66vw, 530px); border-block: 1px solid var(--line-quiet); }
+.page-heading .explore-touch-hint { display: none; }
 .explore-labels { position: absolute; inset: 0; pointer-events: none; }
 .explore-label { position: absolute; top: 0; left: 0; max-width: min(240px, 80%); padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 630; line-height: 1.35; }
 .explore-label.is-pinned { border-color: var(--green); background: var(--green); color: white; }
@@ -373,6 +386,32 @@ progress::-moz-progress-bar { background: #5d896d; }
 .answer-form input { min-width: 160px; width: min(100%, 300px); }
 .correct-text, .missed-text { color: var(--green); font-weight: 650; font-size: 14px; }
 .missed-text { color: #7c4f37; }
+
+.map-focus-open { overflow: hidden; }
+.page.map-focus {
+  position: fixed;
+  z-index: 10;
+  inset: var(--focus-viewport-top, 0px) 0 auto;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  height: var(--focus-viewport-height, 100dvh);
+  margin: 0;
+  padding: 0;
+  background: var(--surface);
+}
+.page.map-focus::backdrop { background: var(--surface); }
+.page.map-focus > :not(.exercise) { display: none; }
+.page.map-focus > .exercise { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: auto; border: 0; border-radius: 0; }
+.map-focus .study-map { --map-grip-height: 0px; flex: 1 0 120px; grid-template-rows: minmax(0, 1fr); min-height: 120px; }
+.map-focus .map-canvas { height: 100%; min-height: 0; }
+.map-focus .map-resize { display: none; }
+.map-focus .exercise-controls { flex: none; border-top: 1px solid var(--line); }
+.map-focus .explore-layers { order: 1; }
+.map-focus .explore-toolbar { order: 2; }
+.map-focus .explore-message { order: 3; }
+.map-focus .explore-pins { order: 4; max-height: min(100px, 16vh); overflow: auto; }
 
 dialog { width: min(440px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 24px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); background: var(--surface); }
 dialog::backdrop { background: #13261d63; }
@@ -442,4 +481,22 @@ input::placeholder { color: var(--muted); }
 
 @media (max-width: 360px) {
   .navigation a { padding-inline: 5px; gap: 4px; font-size: 12px; }
+}
+
+@media (pointer: coarse) {
+  .study-map { --map-grip-height: 28px; }
+  .map-tools { top: auto; right: 9px; bottom: calc(var(--map-grip-height) + 9px); display: flex; }
+  .map-button { min-width: 44px; min-height: 44px; }
+  .map-button + .map-button { border-top: 0; border-left: 1px solid var(--line-quiet); }
+  .page-heading .explore-desktop-hint { display: none; }
+  .page-heading .explore-touch-hint { display: block; }
+  .explore-panel { display: flex; flex-direction: column; }
+  .explore-toolbar { order: 1; }
+  .explore-message { order: 2; }
+  .explore-pins { order: 3; }
+  .explore-toolbar .button, .explore-search input,
+  .exercise-controls .button, .answer-form input { min-height: 44px; }
+  .explore-search { max-width: none; }
+  .explore-layers label { min-height: 29px; }
+  .map-focus .exercise-controls { min-height: 0; }
 }
