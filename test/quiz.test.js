@@ -24,6 +24,14 @@ test('full quizzes cover the selected deck once and short quizzes start with due
   assert.equal(short.steps[0].id, 'AUS')
 })
 
+test('a missed-places round asks only the previous misses in its deck', () => {
+  const state = newState()
+  state.cards.AUS = { stage: 3, due: today }
+  const quiz = beginQuiz(state, 'oceania', 3, today, now, ['NZL', 'FJI', 'USA', 'NZL'])
+  assert.equal(quiz.questionCount, 2)
+  assert.deepEqual(new Set(quiz.steps.map(({ id }) => id)), new Set(['NZL', 'FJI']))
+})
+
 test('a due quiz answer advances shared retention and a miss brings the place back sooner', () => {
   const state = newState()
   for (const { id } of countriesByRegion.get('oceania')) {

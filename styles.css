@@ -365,6 +365,7 @@ progress::-moz-progress-bar { background: #5d896d; }
 .explore-search input { min-width: 0; flex: 1; }
 .explore-message { margin: 0; padding: 0 14px 10px; color: var(--muted); font-size: 14px; }
 .explore-map { --default-map-height: clamp(255px, 66vw, 530px); border-block: 1px solid var(--line-quiet); }
+.mobile-menu, .explore-options-button { display: none; }
 .page-heading .explore-touch-hint { display: none; }
 .explore-labels { position: absolute; inset: 0; pointer-events: none; }
 .explore-label { position: absolute; top: 0; left: 0; max-width: min(240px, 80%); padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 630; line-height: 1.35; }
@@ -417,9 +418,7 @@ progress::-moz-progress-bar { background: #5d896d; }
 .map-focus .map-canvas { height: 100%; min-height: 0; }
 .map-focus .map-resize { display: none; }
 .map-focus .exercise-controls { flex: none; border-top: 1px solid var(--line); }
-.map-focus .explore-layers { order: 1; }
-.map-focus .explore-toolbar { order: 2; }
-.map-focus .explore-message { order: 3; }
+.map-focus .explore-settings { order: 1; }
 .map-focus .explore-pins { order: 4; max-height: min(100px, 16vh); overflow: auto; }
 
 dialog { width: min(440px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 24px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); background: var(--surface); }
@@ -511,12 +510,53 @@ input::placeholder { color: var(--muted); }
   .page-heading .explore-desktop-hint { display: none; }
   .page-heading .explore-touch-hint { display: block; }
   .explore-panel { display: flex; flex-direction: column; }
-  .explore-toolbar { order: 1; }
-  .explore-message { order: 2; }
+  .explore-settings { order: 1; }
   .explore-pins { order: 3; }
   .explore-toolbar .button, .explore-search input,
   .exercise-controls .button, .answer-form input { min-height: 44px; }
   .explore-search { max-width: none; }
   .explore-layers label { min-height: 29px; }
   .map-focus .exercise-controls { min-height: 0; }
+}
+
+@media (any-pointer: coarse) and (max-width: 1100px) {
+  .layout { display: block; }
+  .sidebar { display: none; }
+  .topbar { padding-top: env(safe-area-inset-top); }
+  .topbar-inner { padding-inline: max(var(--gutter), env(safe-area-inset-left)) max(var(--gutter), env(safe-area-inset-right)); }
+  .topbar .mobile-menu, .explore-options-button { display: inline-flex; min-height: 44px; background: var(--surface); }
+  .mobile-sheet { inset: auto 0 0; max-height: 85dvh; width: min(100%, 520px); margin: 0 auto; padding: 16px max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); border-radius: 12px 12px 0 0; }
+  .mobile-sheet .icon-button { width: 44px; height: 44px; }
+  .mobile-sheet .navigation { flex-direction: column; margin-top: 10px; }
+  .mobile-sheet .navigation a { min-height: 44px; }
+  .mobile-map-open { overflow: hidden; }
+  .mobile-map-open .topbar { position: fixed; top: var(--mobile-map-top, 0px); left: 0; z-index: 12; margin: max(10px, env(safe-area-inset-top)) 0 0 max(10px, env(safe-area-inset-left)); padding: 0; background: transparent; border: 0; }
+  .mobile-map-open .topbar-inner { min-height: 0; padding: 0; }
+  .mobile-map-open .topbar-inner > :not(.mobile-menu) { display: none; }
+  .page.mobile-map { position: fixed; z-index: 10; inset: var(--focus-viewport-top, 0px) 0 auto; display: flex; flex-direction: column; width: 100%; max-width: none; height: var(--focus-viewport-height, 100dvh); padding: 0; margin: 0; background: var(--map-water); }
+  .mobile-map .back-link, .mobile-map .map-resize, .mobile-map [data-action="toggle-map-focus"] { display: none; }
+  .mobile-map > .exercise { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; border: 0; border-radius: 0; }
+  .mobile-map .study-map { --map-grip-height: 0px; flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); border: 0; }
+  .mobile-map .map-canvas { height: 100%; min-height: 0; user-select: none; -webkit-touch-callout: none; }
+  .mobile-map .map-tools { right: max(10px, env(safe-area-inset-right)); bottom: max(10px, env(safe-area-inset-bottom)); }
+  .mobile-map .explore-heading, .mobile-map .session-heading h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .explore-options-button { position: absolute; top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)); z-index: 2; }
+  #explore-options .explore-toolbar { padding: 10px 0; }
+  #explore-options .explore-layers { padding: 0 0 10px; }
+  #explore-options .explore-layers label { min-height: 44px; margin: 0; }
+  #explore-options .explore-message, #explore-options .explore-pins { padding-inline: 0; }
+  #explore-options .pinned-place { min-height: 44px; }
+  .mobile-map .session-heading { position: absolute; z-index: 2; top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)); margin: 0; }
+  .mobile-map .session-progress { min-width: 0; gap: 3px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+  .mobile-map .compact-exercise .map-tools { top: calc(max(10px, env(safe-area-inset-top)) + 52px); bottom: auto; }
+  .mobile-map .compact-exercise .exercise-controls { position: relative; z-index: 1; min-height: 0; padding: 8px max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); border-top: 1px solid var(--line); background: var(--surface); }
+  .compact-exercise .answer-form { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 5px; }
+  .compact-exercise .answer-form[hidden] { display: none; }
+  .compact-exercise .answer-form input { width: 100%; min-width: 0; font-size: 16px; }
+  .compact-exercise .answer-form .button { min-height: 44px; padding-inline: 8px; }
+  .compact-exercise .answer-form .reveal-button { visibility: hidden; }
+  .compact-exercise .answer-form:not(.showing-feedback) .reveal-button { visibility: visible; }
+  .compact-feedback { position: absolute; bottom: calc(100% + 8px); inset-inline: max(10px, env(safe-area-inset-left)) max(10px, env(safe-area-inset-right)); max-width: 440px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
+  .compact-feedback .answer-display { margin: 0; }
+  .compact-feedback .answer-display h2 { font-size: 20px; }
 }

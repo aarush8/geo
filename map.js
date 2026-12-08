@@ -1,4 +1,4 @@
-import { setupMapResize } from './map-layout.js'
+import { compactMaps, setupMapResize } from './map-layout.js'
 import { features as featureCatalog } from './feature-catalog.js'
 
 let mapPromise
@@ -204,7 +204,7 @@ function createMap(container, geography, { target, wrong, description, view, vie
       aria-controls="interactive-map" aria-describedby="map-resize-help" tabindex="0">
       <span aria-hidden="true"></span>
     </div>
-    <span class="sr-only" id="map-help">Drag or use arrow keys to pan. Use plus and minus to zoom.</span>
+    <span class="sr-only" id="map-help">Drag or use arrow keys to pan. Pinch or use plus and minus to zoom.${exploring ? ' Tap a place to pin it. Press and hold to preview its name.' : ''}</span>
     <span class="sr-only" id="map-resize-help">Drag vertically or use the up and down arrow keys. Press Home or double-click to reset.</span>
     <div class="map-tools" role="group" aria-label="Map controls">
       ${zoomButton('in', 'Zoom in', 'plus')}
@@ -376,7 +376,8 @@ function createMap(container, geography, { target, wrong, description, view, vie
     if (exploring) {
       baseHeight = 1.025 * Math.max(180, worldWidth / ratio)
       minZoom = 1
-      initial = { x: 0, y: 0, zoom: 1 }
+      const zoom = compactMaps.matches ? Math.max(1, Math.min(2.15, baseHeight / 255)) : 1
+      initial = { x: 0, y: 0, zoom }
     } else {
       const minimum = target.category === 'lakes' ? 2 : 10
       baseHeight = 2 * Math.max(minimum, target.extentY * 1.48, target.extentX * aspect / ratio * 1.48)
@@ -418,36 +419,58 @@ function createMap(container, geography, { target, wrong, description, view, vie
       context.isPointInPath(path, longitude, -latitude, 'evenodd'))
   }
 
-  function pick(event, pin) {
+  function pick(point, pin, source = 'map') {
     const units = baseHeight / (height * view.zoom)
-    const longitude = (view.x + (event.offsetX - width / 2) * units) / aspect
-    const latitude = -view.y - (event.offsetY - height / 2) * units
+    const longitude = (view.x + (point.x - width / 2) * units) / aspect
+    const latitude = -view.y - (point.y - height / 2) * units
     if (Math.abs(longitude) > 180 || Math.abs(latitude) > 90) return
     context.save()
     context.resetTransform()
     try {
       const hit = category => (byLayer[category] ?? []).find(([, feature]) =>
         hasPoint(feature, longitude, latitude))
-      for (const category of ['lakes', 'states', 'countries', 'seas', 'oceans']) {
-        if (category === 'countries' && !enabled.has(category)) {
-          if (hit(category)) return
-        } else if (enabled.has(category)) {
-          const place = hit(category)
-          if (!place) continue
-          onPick({ id: place[0], longitude, latitude }, pin)
-          return
+      const land = ['lakes', 'states', 'countries']
+      let place
+      for (const category of land) {
+        if (!enabled.has(category) && category !== 'countries') continue
+        place = hit(category)
+        if (place) {
+          if (!enabled.has(category)) return
+          break
         }
       }
+      if (!place && source !== 'map') {
+        const candidates = land.filter(category => enabled.has(category)).flatMap(category => byLayer[category])
+        for (const radius of [4, 8, 12]) {
+          const tolerance = radius * units
+          context.lineWidth = 2 * tolerance
+          place = candidates.find(([, feature]) => feature.polygons.some(({ box: [west, south, east, north], path }) =>
+            longitude >= west - tolerance && longitude <= east + tolerance &&
+            latitude >= south - tolerance && latitude <= north + tolerance &&
+            context.isPointInStroke(path, longitude, -latitude)))
+          if (place) break
+        }
+      }
+      place ??= (enabled.has('seas') && hit('seas')) || (enabled.has('oceans') && hit('oceans'))
+      if (place) onPick({ id: place[0], longitude, latitude }, pin, source)
     } finally {
       context.restore()
     }
   }
 
   const pointers = new Map()
+  const holdDelay = 450
+  const pointFor = event => ({ x: event.offsetX, y: event.offsetY })
+  const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
+  const touchClick = event => event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents
   let gestureStart
   let tapStart
   let moved = false
   let pinched = false
+  let holdTimer
+  let held = false
+  let lastTouch = -Infinity
+  let handledTouchEnd
   let wheelTimer
   let wheelEvents = 0
   function gesture() {
@@ -461,40 +484,89 @@ function createMap(container, geography, { target, wrong, description, view, vie
 
   canvas.addEventListener('pointerdown', event => {
     if (event.button !== 0 || pointers.size >= 2) return
+    const point = pointFor(event)
+    const touch = event.pointerType === 'touch'
+    if (touch) {
+      lastTouch = performance.now()
+      handledTouchEnd = undefined
+    }
     if (!pointers.size) {
       gestureStart = performance.now()
-      tapStart = { x: event.offsetX, y: event.offsetY }
+      tapStart = point
       moved = false
+      held = false
       report('gesture_started', { pointerType: event.pointerType })
+      if (touch && onPick) {
+        holdTimer = setTimeout(() => {
+          if (!canvas.isConnected) return
+          held = true
+          pick(tapStart, false, 'touch_hold')
+        }, holdDelay)
+      }
     } else {
+      clearTimeout(holdTimer)
       pinched = true
       moved = true
     }
-    pointers.set(event.pointerId, { x: event.offsetX, y: event.offsetY })
+    pointers.set(event.pointerId, point)
     canvas.setPointerCapture(event.pointerId)
     canvas.classList.add('is-panning')
   })
   canvas.addEventListener('pointermove', event => {
     if (!pointers.has(event.pointerId)) return
-    if (onPick && !moved) moved = Math.hypot(event.offsetX - tapStart.x, event.offsetY - tapStart.y) > 5
+    const point = pointFor(event)
+    if (onPick && !moved) {
+      const touch = event.pointerType === 'touch'
+      moved = distance(point, tapStart) > (touch ? 10 : 5)
+      if (moved) clearTimeout(holdTimer)
+      if (touch && !moved) return
+    }
     const before = gesture()
-    pointers.set(event.pointerId, { x: event.offsetX, y: event.offsetY })
+    pointers.set(event.pointerId, point)
     const after = gesture()
     const factor = before.distance > 0 && after.distance > 0 ? after.distance / before.distance : 1
     zoomBy(factor, before.center, after.center)
   })
   if (onPick) {
+    canvas.addEventListener('pointercancel', event => {
+      clearTimeout(holdTimer)
+      if (event.pointerType === 'touch' && pointers.has(event.pointerId)) {
+        handledTouchEnd = { point: pointers.get(event.pointerId), time: performance.now() }
+      }
+    })
     canvas.addEventListener('pointerup', event => {
-      if (event.button === 0 && pointers.has(event.pointerId) && !moved &&
-          Math.hypot(event.offsetX - tapStart.x, event.offsetY - tapStart.y) <= 5) pick(event, false)
+      if (!pointers.has(event.pointerId)) return
+      clearTimeout(holdTimer)
+      const touch = event.pointerType === 'touch'
+      const point = pointFor(event)
+      if (touch) {
+        lastTouch = performance.now()
+        handledTouchEnd = { point, time: lastTouch }
+      }
+      if (event.button !== 0 || held || moved || distance(point, tapStart) > (touch ? 10 : 5)) return
+      if (!touch) pick(point, false)
+      else if (performance.now() - gestureStart >= holdDelay) pick(tapStart, false, 'touch_hold')
+      else pick(tapStart, true, 'touch_tap')
+    })
+    canvas.addEventListener('click', event => {
+      if (!touchClick(event) || pointers.size) return
+      const point = pointFor(event)
+      const now = performance.now()
+      if (handledTouchEnd && now - handledTouchEnd.time < 700 && distance(point, handledTouchEnd.point) <= 20) return
+      lastTouch = now
+      pick(point, true, 'touch_tap')
     })
     canvas.addEventListener('contextmenu', event => {
       event.preventDefault()
-      if (event.pointerType !== 'touch' && event.button === 2) pick(event, true)
+      if (performance.now() - lastTouch <= 750) return
+      if (touchClick(event)) {
+        if (!pointers.size) pick(pointFor(event), false, 'touch_hold')
+      } else if (event.button === 2) pick(pointFor(event), true)
     })
   }
   canvas.addEventListener('lostpointercapture', event => {
     if (!pointers.has(event.pointerId)) return
+    clearTimeout(holdTimer)
     pointers.delete(event.pointerId)
     if (!pointers.size) {
       canvas.classList.remove('is-panning')

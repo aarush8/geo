@@ -1,4 +1,5 @@
 const desktopPointer = matchMedia('(pointer: fine)')
+export const compactMaps = matchMedia('(any-pointer: coarse) and (max-width: 1100px)')
 
 export function setupMapFocus(main, onChange) {
   const otherControls = document.querySelectorAll('.sidebar, .topbar, .skip-link')
@@ -10,9 +11,16 @@ export function setupMapFocus(main, onChange) {
   }
 
   function fitViewport() {
-    if (!active() || !viewport) return
+    const compact = main.classList.contains('mobile-map')
+    if ((!active() && !compact) || !viewport) {
+      main.style.removeProperty('--focus-viewport-height')
+      main.style.removeProperty('--focus-viewport-top')
+      document.body.style.removeProperty('--mobile-map-top')
+      return
+    }
     main.style.setProperty('--focus-viewport-height', `${viewport.height}px`)
     main.style.setProperty('--focus-viewport-top', `${viewport.offsetTop}px`)
+    if (compact) document.body.style.setProperty('--mobile-map-top', `${viewport.offsetTop}px`)
   }
 
   function setActive(enabled) {
@@ -20,11 +28,7 @@ export function setupMapFocus(main, onChange) {
     main.classList.toggle('map-focus', enabled)
     document.body.classList.toggle('map-focus-open', enabled)
     for (const control of otherControls) control.inert = enabled
-    if (enabled) fitViewport()
-    else {
-      main.style.removeProperty('--focus-viewport-height')
-      main.style.removeProperty('--focus-viewport-top')
-    }
+    fitViewport()
     const button = main.querySelector('[data-action="toggle-map-focus"]')
     if (button) {
       const label = enabled ? 'Exit focus mode' : 'Focus mode'
@@ -42,6 +46,7 @@ export function setupMapFocus(main, onChange) {
   }
 
   function toggle() {
+    if (main.classList.contains('mobile-map')) return
     if (active()) {
       exit()
       return
@@ -71,7 +76,28 @@ export function setupMapFocus(main, onChange) {
   viewport?.addEventListener('resize', fitViewport)
   viewport?.addEventListener('scroll', fitViewport)
 
-  return { active, toggle, exit }
+  function layout() {
+    const hasMap = Boolean(main.querySelector('.study-map'))
+    const compact = hasMap && compactMaps.matches
+    main.classList.toggle('mobile-map', compact)
+    document.body.classList.toggle('mobile-map-open', compact)
+    if (active() && (!hasMap || compact)) exit()
+    fitViewport()
+  }
+
+  return { toggle, layout }
+}
+
+export function setupPopup(popup, trigger) {
+  trigger.addEventListener('click', () => popup.showModal())
+  popup.addEventListener('close', () => {
+    if (trigger.isConnected && trigger.getClientRects().length) trigger.focus({ preventScroll: true })
+  })
+  popup.addEventListener('click', event => {
+    if (event.target !== popup) return
+    const { left, top, right, bottom } = popup.getBoundingClientRect()
+    if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) popup.close()
+  })
 }
 
 export function typeIntoMapInput(event, main) {

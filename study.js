@@ -263,9 +263,10 @@ export function beginSession(scope, queue) {
   }
 }
 
-export function beginQuiz(state, scope, count, today, now = Date.now()) {
+export function beginQuiz(state, scope, count, today, now = Date.now(), missedIds) {
   const cards = cardsFor(state, scope)
-  const ids = deckFor(scope).map(({ id }) => id)
+  const allowed = missedIds && new Set(missedIds)
+  const ids = deckFor(scope).filter(({ id }) => !allowed || allowed.has(id)).map(({ id }) => id)
   for (let index = ids.length - 1; index > 0; index--) {
     const other = Math.floor(Math.random() * (index + 1))
     const id = ids[index]

@@ -1,9 +1,10 @@
 import { getExploreGeography, paintExploreMap } from './map.js'
 import { featureDecks, placeById } from './study.js'
 import { logActivity } from './activity.js'
+import { compactMaps, setupPopup } from './map-layout.js'
 
 const revealDuration = 4000
-const touchRevealDuration = 6500
+const touchRevealDuration = 2800
 const layers = [{ id: 'countries', name: 'Countries' }, ...featureDecks]
 
 function fold(value) {
@@ -41,12 +42,13 @@ function positionLabels(labels, { width, height, scaleX, scaleY, originX, origin
 
 export function mountExplore(main, settings, saveSettings) {
   main.innerHTML = `
-    <div class="page-heading">
+    <div class="page-heading explore-heading">
       <h1 id="explore-heading">Explore the map</h1>
       <p class="explore-desktop-hint">Click a place to see its name. Right-click or choose Pin label to keep it.</p>
-      <p class="explore-touch-hint">Tap a place to see its name. Choose Pin label to keep it.</p>
+      <p class="explore-touch-hint">Tap to pin a name. Press and hold for a preview.</p>
     </div>
     <section class="exercise explore-panel" aria-labelledby="explore-heading">
+      <div class="explore-settings">
       <fieldset class="explore-layers">
         <legend class="sr-only">Map layers</legend>
         <label><input type="checkbox" data-layer="all"> All</label>
@@ -66,12 +68,23 @@ export function mountExplore(main, settings, saveSettings) {
         </div>
       </div>
       <p class="explore-message" role="status" hidden></p>
+      </div>
+      <button class="button button-outline explore-options-button" type="button" aria-haspopup="dialog" aria-controls="explore-options">
+        <svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg>Map options
+      </button>
       <div id="explore-map" class="study-map explore-map"><span class="muted">Loading map…</span></div>
       <div class="explore-pins" hidden>
         <h2>Pinned labels</h2>
         <ul aria-label="Pinned places"></ul>
       </div>
       <p class="sr-only" role="status" id="explore-announcement"></p>
+      <dialog class="mobile-sheet" id="explore-options" aria-labelledby="explore-options-title">
+        <form method="dialog" class="dialog-heading">
+          <h2 id="explore-options-title">Map options</h2>
+          <button class="icon-button" aria-label="Close map options" autofocus><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+        </form>
+        <p>Tap a place to pin its name. Press and hold to preview it.</p>
+      </dialog>
     </section>`
 
   const container = main.querySelector('#explore-map')
@@ -88,6 +101,21 @@ export function mountExplore(main, settings, saveSettings) {
   const layerPicker = main.querySelector('.explore-layers')
   const allLayers = layerPicker.querySelector('[data-layer="all"]')
   const layerBoxes = [...layerPicker.querySelectorAll('input')].filter(box => box !== allLayers)
+  const panel = main.querySelector('.explore-panel')
+  const settingsPanel = main.querySelector('.explore-settings')
+  const options = main.querySelector('#explore-options')
+  const optionsButton = main.querySelector('.explore-options-button')
+  setupPopup(options, optionsButton)
+  function layoutOptions() {
+    if (compactMaps.matches) options.append(settingsPanel, pinsPanel)
+    else {
+      if (options.open) options.close()
+      panel.prepend(settingsPanel)
+      panel.insertBefore(pinsPanel, announcement)
+    }
+  }
+  compactMaps.addEventListener('change', layoutOptions)
+  layoutOptions()
   let pins = new Map(settings.pins.map(place => [place.id, place]))
   let enabledLayers = new Set(settings.layers)
   let places = new Map()
@@ -192,7 +220,7 @@ export function mountExplore(main, settings, saveSettings) {
     hideTimer = setTimeout(() => {
       selected = null
       if (container.isConnected) refreshLabels()
-    }, matchMedia('(pointer: coarse)').matches ? touchRevealDuration : revealDuration)
+    }, source === 'touch_hold' ? touchRevealDuration : revealDuration)
   }
 
   function sync(saved, selectedLayers) {
@@ -219,7 +247,7 @@ export function mountExplore(main, settings, saveSettings) {
       }))
       map = paintExploreMap(container, geography, {
         layers: enabledLayers,
-        onPick: (place, pinned) => pinned ? pin(place, 'map') : reveal(place, 'map'),
+        onPick: (place, pinned, source) => pinned ? pin(place, source) : reveal(place, source),
         onFrame: frame => positionLabels(labels, frame),
         onActivity: activity => {
           if (container.isConnected) logActivity('explore_map_interaction', activity)
@@ -259,6 +287,7 @@ export function mountExplore(main, settings, saveSettings) {
     const [id, place] = matches[0]
     input.value = place.name
     reveal(map.center({ id }), 'search')
+    if (options.open) options.close()
   })
   input.addEventListener('input', () => { message.hidden = true })
   layerPicker.addEventListener('change', event => {
@@ -273,7 +302,10 @@ export function mountExplore(main, settings, saveSettings) {
     refreshLayers()
   })
   pinButton.addEventListener('click', () => {
-    if (selected) pin(selected, 'button')
+    if (selected) {
+      pin(selected, 'button')
+      if (options.open) options.close()
+    }
   })
   clearButton.addEventListener('click', () => {
     clearTimeout(hideTimer)
@@ -294,9 +326,13 @@ export function mountExplore(main, settings, saveSettings) {
     if (!place) return
     map.center(place)
     logPlace('explore_pin_opened', place, 'pinned_list')
+    if (options.open) options.close()
   })
 
   refreshLayers()
   load()
-  return { sync }
+  return { sync, dispose() {
+    compactMaps.removeEventListener('change', layoutOptions)
+    clearTimeout(hideTimer)
+  } }
 }

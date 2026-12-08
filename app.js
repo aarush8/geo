@@ -6,7 +6,7 @@ import {
   cardsFor, featureDecks, featureDeckById, featuresByDeck, placeById,
 } from './study.js'
 import { getGeography, paintMap } from './map.js'
-import { setupMapFocus, typeIntoMapInput } from './map-layout.js'
+import { compactMaps, setupMapFocus, setupPopup, typeIntoMapInput } from './map-layout.js'
 import { mountExplore } from './explore.js'
 import {
   countActivity, logActivity, logPromptActivity, noteAnswerEdit, noteMapReady, readActivity, showPrompt,
@@ -21,6 +21,13 @@ const planDeferralPicker = document.querySelector('#plan-deferral')
 const planCountryFilter = document.querySelector('#plan-country-filter')
 const planCountryOptions = document.querySelector('#plan-country-options')
 const dateLabel = document.querySelector('#today-date')
+const mobileNavigation = document.querySelector('#mobile-navigation')
+const mobileMenu = document.querySelector('.mobile-menu')
+mobileNavigation.append(document.querySelector('.navigation').cloneNode(true))
+setupPopup(mobileNavigation, mobileMenu)
+mobileNavigation.addEventListener('click', event => {
+  if (event.target.closest('[data-nav]')) mobileNavigation.close()
+})
 const mapFocus = setupMapFocus(main, enabled => {
   logActivity('map_focus_changed', { enabled, route: main.dataset.page })
 })
@@ -30,6 +37,7 @@ let focusReturn
 let practiceView = {}
 let quizView = {}
 let reviewTimer
+let advanceTimer
 let lastRoute
 let explorer
 
@@ -453,18 +461,32 @@ function quizDeckName(scope) {
   return scope === 'world' ? 'All countries' : scopeName(scope)
 }
 
+function lastCompletedQuiz() {
+  return state.lastQuiz ?? (state.quiz && !state.quiz.steps.length ? state.quiz : null)
+}
+
+function missedQuizIds(quiz) {
+  return Object.keys(quiz?.results ?? {}).filter(id => !quiz.results[id])
+}
+
+function retryQuizButton(missed) {
+  return `<button class="button button-outline" type="button" data-action="quiz-misses">Quiz missed places (${missed})</button>`
+}
+
 function renderQuiz(id) {
   const quiz = state.quiz
   if (id === 'play' && quiz) {
     renderPractice(quiz)
     return
   }
+  const missed = missedQuizIds(lastCompletedQuiz()).length
   main.innerHTML = `${heading('Quiz', 'Name the places highlighted on the map. Each answer counts toward your score and updates your study progress.')}
     <section class="plan-panel quiz-panel">
       ${quiz ? `<div class="quiz-recent"><p>${quizDeckName(quiz.scope)} · ${quiz.steps.length ?
         `${Object.keys(quiz.results).length} of ${quiz.questionCount} answered` :
         `${quizScore(quiz).correct} of ${quiz.questionCount} correct`}</p>
-        <a class="button button-outline" href="#quiz/play">${quiz.steps.length ? 'Resume quiz' : 'View last score'}</a></div>` : ''}
+        <div class="button-row"><a class="button button-outline" href="#quiz/play">${quiz.steps.length ? 'Resume quiz' : 'View last score'}</a>
+        ${missed ? retryQuizButton(missed) : ''}</div></div>` : ''}
       <form id="quiz-form">
         <div class="quiz-fields">
           <label>Deck<select name="scope">
@@ -493,15 +515,68 @@ function updateQuizCounts(form) {
 
 function renderQuizScore(session) {
   const { correct, percent } = quizScore(session)
-  const missed = Object.entries(session.results).filter(([, passed]) => !passed)
-    .map(([id]) => placeById.get(id).name).sort((a, b) => a.localeCompare(b))
+  const missed = missedQuizIds(session).map(id => placeById.get(id).name).sort((a, b) => a.localeCompare(b))
   main.innerHTML = `${heading('Quiz complete', quizDeckName(session.scope))}
     <section class="plan-panel completion">
       <h2>${correct} of ${session.questionCount} correct (${percent}%)</h2>
       ${missed.length ? `<details class="quiz-missed"><summary>${missed.length} missed</summary>
         <ul>${missed.map(name => `<li>${name}</li>`).join('')}</ul></details>` : ''}
-      <div class="button-row"><a href="#quiz" class="button button-primary">Back to quizzes ${icon('arrow')}</a></div>
+      <div class="button-row">${missed.length ? retryQuizButton(missed.length) : ''}
+        <a href="#quiz" class="button button-primary">Back to quizzes ${icon('arrow')}</a></div>
     </section>`
+}
+
+const loadingMap = '<div class="study-map" id="study-map"><span class="muted">Loading map…</span></div>'
+
+function answerFormMarkup(label, quiz, compact) {
+  return `<form id="answer-form" class="answer-form">
+    <label class="sr-only" for="answer">${label}</label>
+    <input id="answer" name="answer" type="text" placeholder="${label}" required maxlength="100" autocomplete="off"
+      autocapitalize="words" spellcheck="false" enterkeyhint="go" data-map-input>
+    <button class="button button-primary" type="submit">${compact ? 'Check' : 'Check answer'}</button>
+    <button class="button button-text reveal-button" type="button" data-action="reveal">${quiz ? 'Skip' : compact ? 'Show' : 'Show answer'}</button>
+  </form>`
+}
+
+function renderCompactExercise(session, { title, counter, label, learn, display, feedback, nextLabel }) {
+  const { id } = session.steps[0]
+  let exercise = main.querySelector('.compact-exercise')
+  if (exercise?.dataset.session !== session.id) {
+    main.innerHTML = `<div class="session-heading"><h1></h1><div class="session-progress"></div></div>
+      <div class="exercise compact-exercise" data-session="${session.id}">
+        ${loadingMap}
+        <div class="exercise-controls">
+          <div class="compact-feedback" hidden></div>
+          <div class="compact-introduction" hidden><button type="button" class="button button-primary" data-action="introduce">Continue ${icon('arrow')}</button></div>
+          ${answerFormMarkup(label, session.mode === 'quiz', true)}
+        </div>
+      </div>`
+    exercise = main.querySelector('.compact-exercise')
+  } else {
+    exercise.querySelector('#study-map').outerHTML = loadingMap
+  }
+  main.querySelector('.session-heading h1').textContent = title
+  main.querySelector('.session-progress').innerHTML = counter
+  const prompt = exercise.querySelector('.compact-feedback')
+  prompt.hidden = !display
+  prompt.innerHTML = display
+  const introduction = exercise.querySelector('.compact-introduction')
+  introduction.hidden = !learn
+  introduction.querySelector('button').dataset.step = id
+  const form = exercise.querySelector('#answer-form')
+  form.hidden = learn
+  form.dataset.step = id
+  form.classList.toggle('showing-feedback', Boolean(feedback))
+  form.querySelector('[data-action="reveal"]').dataset.step = id
+  form.querySelector('[type="submit"]').textContent = feedback ? nextLabel : 'Check'
+  const input = form.elements.answer
+  input.required = !feedback
+  input.placeholder = feedback ? 'Press Go to continue' : label
+  const phase = `${session.stepIndex}:${Boolean(feedback)}`
+  if (form.dataset.phase !== phase) {
+    input.value = ''
+    form.dataset.phase = phase
+  }
 }
 
 function renderPractice(session) {
@@ -568,33 +643,39 @@ function renderPractice(session) {
     planIntroduction: Boolean(item.planned),
     [deck ? 'featureState' : 'countryState']: card ?? null,
   })
-  main.innerHTML = `${back(home, quiz ? 'Quiz' : scope ? regionName : 'Today')}
+  const title = learn ? 'Study the map' : `Name the highlighted ${deck?.unit ?? 'country'}`
+  const label = deck ? 'Place name' : 'Country name'
+  const nextLabel = quiz && session.steps.length === 1 ? 'See score' : 'Continue'
+  const counter = `<span>${practiced} / ${count} ${quiz ? 'answered' : 'practiced'}</span><progress value="${practiced}" max="${count}" aria-label="${quiz ? 'Quiz questions answered' : 'Items practiced'}"></progress>`
+  const display = learn ? `<div class="answer-display"><span class="muted">${deck?.name ?? regionById.get(country.region).name}</span><h2>${country.name}</h2>
+      <p>${deck?.id === 'oceans' ? 'Notice which continents border it.' : 'Notice its outline and where it sits.'}</p></div>`
+    : feedback ? `<div class="answer-display" role="status">
+      <span class="${feedback.correct ? 'correct-text' : 'missed-text'}">${feedback.corrected ? 'Correct · typo fixed' : feedback.correct ? 'Correct' : 'Answer'}</span>
+      <h2>${country.name}</h2>
+      ${guess ? `<p class="wrong-guess"><span aria-hidden="true"></span>You guessed ${guess.name}.</p>` : ''}
+      <p>${reviewTime > Date.now() ? `Next review today at ${formatTime(reviewTime)}.` :
+        `Next review in ${plural(feedback.interval, 'day')}.`}${willRetry ? ' You’ll also retry this session.' : ''}</p>
+    </div>` : ''
+  if (compactMaps.matches) {
+    renderCompactExercise(session, { title, counter, label, learn, display, feedback, nextLabel })
+  } else {
+    main.innerHTML = `${back(home, quiz ? 'Quiz' : scope ? regionName : 'Today')}
     <div class="session-heading">
-      <h1>${learn ? 'Study the map' : `Name the highlighted ${deck?.unit ?? 'country'}`}</h1>
-      <div class="session-progress"><span>${practiced} / ${count} ${quiz ? 'answered' : 'practiced'}</span><progress value="${practiced}" max="${count}" aria-label="${quiz ? 'Quiz questions answered' : 'Items practiced'}"></progress></div>
+      <h1>${title}</h1>
+      <div class="session-progress">${counter}</div>
     </div>
     <div class="exercise">
-      <div class="study-map" id="study-map"><span class="muted">Loading map…</span></div>
+      ${loadingMap}
       <div class="exercise-controls">
-        ${learn ? `<div class="answer-display"><span class="muted">${deck?.name ?? regionById.get(country.region).name}</span><h2>${country.name}</h2>
-          <p>${deck?.id === 'oceans' ? 'Notice which continents border it.' : 'Notice its outline and where it sits.'}</p></div>
-          <button type="button" class="button button-primary" data-action="introduce" data-step="${country.id}">Continue ${icon('arrow')}</button>`
-          : feedback ? `<div class="answer-display" role="status">
-            <span class="${feedback.correct ? 'correct-text' : 'missed-text'}">${feedback.corrected ? 'Correct · typo fixed' : feedback.correct ? 'Correct' : 'Answer'}</span>
-            <h2>${country.name}</h2>
-            ${guess ? `<p class="wrong-guess"><span aria-hidden="true"></span>You guessed ${guess.name}.</p>` : ''}
-            <p>${reviewTime > Date.now() ? `Next review today at ${formatTime(reviewTime)}.` :
-              `Next review in ${plural(feedback.interval, 'day')}.`}${willRetry ? ' You’ll also retry this session.' : ''}</p>
-          </div><button type="button" class="button button-primary" data-action="continue" data-step="${country.id}">${quiz && session.steps.length === 1 ? 'See score' : 'Continue'} ${icon('arrow')}</button>`
-          : `<form id="answer-form" class="answer-form" data-step="${country.id}">
-            <label class="sr-only" for="answer">${deck ? 'Place name' : 'Country name'}</label>
-            <input id="answer" name="answer" type="text" placeholder="${deck ? 'Place name' : 'Country name'}" required maxlength="100" autocomplete="off"
-              autocapitalize="words" spellcheck="false" enterkeyhint="go" data-map-input>
-            <button class="button button-primary" type="submit">Check answer</button>
-            <button class="button button-text reveal-button" type="button" data-action="reveal" data-step="${country.id}">${quiz ? 'Skip' : 'Show answer'}</button>
-          </form>`}
+        ${display ? `${display}<button type="button" class="button button-primary" data-action="${learn ? 'introduce' : 'continue'}" data-step="${country.id}">${learn ? 'Continue' : nextLabel} ${icon('arrow')}</button>` : answerFormMarkup(label, quiz, false)}
       </div>
     </div>`
+    const form = main.querySelector('#answer-form')
+    if (form) {
+      form.dataset.step = country.id
+      form.querySelector('[data-action="reveal"]').dataset.step = country.id
+    }
+  }
   loadPracticeMap(country, learn || Boolean(feedback), guess, quiz ? quizView : practiceView)
 }
 
@@ -603,12 +684,16 @@ function render(focus = false) {
   const [route, id] = readRoute()
   const routeKey = id ? `${route}/${id}` : route
   if (routeKey !== lastRoute) {
+    clearTimeout(advanceTimer)
     logActivity('page_viewed', { route, region: id ?? null, previousRoute: lastRoute ?? null })
     lastRoute = routeKey
   }
   const inExercise = route === 'practice' || (route === 'quiz' && id === 'play' && state.quiz)
   if (!inExercise) showPrompt(null, 'left_practice')
-  if (route !== 'explore') explorer = undefined
+  if (route !== 'explore' && explorer) {
+    explorer.dispose()
+    explorer = undefined
+  }
   const scope = state.session?.scope
   const nav = route === 'practice'
     ? (featureDeckById.has(scope) ? 'features' : scope === 'world' ? 'plans' : scope ? 'continents' : 'today') : route
@@ -625,14 +710,14 @@ function render(focus = false) {
     data: renderData, explore: renderExplore, features: renderFeatures,
   }
   views[route](id)
-  if (mapFocus.active() && !main.querySelector('.study-map')) mapFocus.exit()
+  mapFocus.layout()
   clearTimeout(reviewTimer)
   const next = nextSameDayReview(state, undefined, today)
   if (next !== null && !(inExercise && currentExercise()?.steps.length)) {
     reviewTimer = setTimeout(() => render(), Math.max(0, next - Date.now()) + 30)
   }
   document.title = `${main.querySelector('h1').textContent} · Meridian`
-  if (focus) {
+  if (focus && !(compactMaps.matches && main.classList.contains('mobile-map'))) {
     window.scrollTo({ top: 0, behavior: 'instant' })
     const target = inExercise && matchMedia('(pointer: fine)').matches
       ? main.querySelector('#answer, .exercise-controls .button-primary') : null
@@ -767,9 +852,7 @@ function startPractice(scope) {
   go('practice')
 }
 
-function startQuiz(form) {
-  const scope = form.elements.scope.value
-  const count = Number(form.elements.count.value)
+function startQuiz(scope, count, source) {
   if ((!planName(scope) && !featureDeckById.has(scope)) || !Number.isInteger(count) || count < 1) return
   const previous = state.quiz
   if (previous?.steps.length) {
@@ -777,11 +860,16 @@ function startQuiz(form) {
     logActivity('quiz_replaced', { ...sessionActivity(previous), results: previous.results })
   }
   const now = new Date()
-  const quiz = beginQuiz(state, scope, count, dayNumber(now), now.getTime())
+  const quiz = beginQuiz(state, scope, count, dayNumber(now), now.getTime(), source && missedQuizIds(source))
+  const last = lastCompletedQuiz()
+  if (last && !state.lastQuiz) state.lastQuiz = { id: last.id, scope: last.scope, results: { ...last.results } }
   identifySession(quiz, now.getTime())
   state.quiz = quiz
   quizView = {}
-  logActivity('quiz_started', { ...sessionActivity(quiz), questionIds: quiz.steps.map(({ id }) => id) })
+  logActivity('quiz_started', {
+    ...sessionActivity(quiz), questionIds: quiz.steps.map(({ id }) => id),
+    ...(source ? { retryOfQuizId: source.id } : {}),
+  })
   save()
   go('quiz/play')
 }
@@ -831,12 +919,14 @@ function performStudyAction(action, id) {
     session.stepIndex++
     practiceView = {}
   } else if (action === 'continue' && session.feedback) {
+    clearTimeout(advanceTimer)
     logPromptActivity('feedback_dismissed')
     session.steps.shift()
     session.feedback = null
     session.stepIndex++
     if (!session.steps.length) {
       session.completedAtMs = Date.now()
+      if (quiz) state.lastQuiz = { id: session.id, scope: session.scope, results: { ...session.results } }
       logActivity(quiz ? 'quiz_completed' : 'session_completed', {
         ...sessionActivity(session), completedAtMs: session.completedAtMs, results: session.results,
         ...(quiz ? quizScore(session) : {}),
@@ -849,6 +939,9 @@ function performStudyAction(action, id) {
   } else return
   save()
   render(true)
+  if (action === 'introduce' && compactMaps.matches) {
+    main.querySelector('#answer-form:not([hidden]) input')?.focus({ preventScroll: true })
+  }
 }
 
 document.addEventListener('click', event => {
@@ -858,6 +951,10 @@ document.addEventListener('click', event => {
   if (action === 'new-plan') openPlan(region, button)
   else if (action === 'close-dialog') dialog.close()
   else if (action === 'start') startPractice(region)
+  else if (action === 'quiz-misses') {
+    const last = lastCompletedQuiz()
+    if (last) startQuiz(last.scope, missedQuizIds(last).length, last)
+  }
   else if (action === 'toggle-map-focus') mapFocus.toggle()
   else if (action === 'export-data') exportData(button)
   else if (action === 'retry-map') {
@@ -873,7 +970,7 @@ document.addEventListener('click', event => {
 })
 
 document.addEventListener('keydown', event => {
-  if (!dialog.open) typeIntoMapInput(event, main)
+  if (!document.querySelector('dialog[open]')) typeIntoMapInput(event, main)
 })
 
 document.addEventListener('submit', event => {
@@ -906,12 +1003,16 @@ document.addEventListener('submit', event => {
     go('plans/' + id)
   } else if (event.target.id === 'quiz-form') {
     event.preventDefault()
-    startQuiz(event.target)
+    startQuiz(event.target.elements.scope.value, Number(event.target.elements.count.value))
   } else if (event.target.id === 'answer-form') {
     event.preventDefault()
     const session = currentExercise()
     const item = session?.steps[0]
-    if (item?.id !== event.target.dataset.step || session.feedback) return
+    if (item?.id !== event.target.dataset.step) return
+    if (session.feedback) {
+      performStudyAction('continue', item.id)
+      return
+    }
     const input = event.target.elements.answer
     if (!input.value.trim()) {
       logPromptActivity('answer_validation_failed', { rawAnswer: input.value })
@@ -921,11 +1022,24 @@ document.addEventListener('submit', event => {
     submitRecall(input.value)
     save()
     render(true)
+    if (compactMaps.matches && session.feedback.correct) {
+      const stepIndex = session.stepIndex
+      advanceTimer = setTimeout(() => {
+        const active = currentExercise()
+        if (main.querySelector('.compact-exercise') && active?.id === session.id && active.stepIndex === stepIndex && active.feedback?.correct) {
+          performStudyAction('continue', item.id)
+        }
+      }, 1150)
+    }
   }
 })
 
 main.addEventListener('input', event => {
   if (event.target.id === 'answer') noteAnswerEdit(event)
+})
+main.addEventListener('pointerdown', event => {
+  const form = event.target.closest('.compact-exercise .answer-form')
+  if (form && event.target.closest('button') && document.activeElement === form.elements.answer) event.preventDefault()
 })
 main.addEventListener('change', event => {
   if (event.target.name === 'scope' && event.target.form?.id === 'quiz-form') updateQuizCounts(event.target.form)
@@ -952,6 +1066,10 @@ document.querySelector('.skip-link').addEventListener('click', event => {
   main.focus()
 })
 window.addEventListener('hashchange', () => render(true))
+compactMaps.addEventListener('change', () => {
+  if (!compactMaps.matches && mobileNavigation.open) mobileNavigation.close()
+  render()
+})
 window.addEventListener('storage', event => {
   if (event.key === storageKey || event.key === null) {
     state = readState()
