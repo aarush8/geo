@@ -194,7 +194,7 @@ UNIT_NAMES = {
     "KOJ": "Jeju Island", "TLP": "Oecusse", "GNA": "Annobón", "PGA": "Spratly Islands",
 }
 DISPLAY_PARENT = {
-    "ATG", "AUS", "BEL", "CHL", "DNK", "ECU", "ESP", "FRA", "GBR", "GEO", "GNQ",
+    "ATG", "AUS", "BEL", "BIH", "CHL", "DNK", "ECU", "ESP", "FRA", "GBR", "GEO", "GNQ",
     "IND", "IOA", "IRQ", "ITA", "JPN", "NLD", "NOR", "NZL", "PNG", "PRT", "SRB",
     "STP", "TLS", "TTO", "TZA", "USA", "YEM", "ZAF",
 }

@@ -1,12 +1,14 @@
 import { compactMaps, setupMapResize } from './map-layout.js'
+import { countries as countryCatalog } from './catalog.js'
 import { features as featureCatalog } from './feature-catalog.js'
 
 let mapPromise
 let featureMapPromise
 let exploreMapPromise
 const featureMetadata = new Map(featureCatalog.map(feature => [feature.id, feature]))
+const countryIds = new Set(countryCatalog.map(country => country.id))
 const marineLayers = ['oceans', 'seas']
-const overlayLayers = [...marineLayers, 'lakes', 'states']
+const overlayLayers = [...marineLayers, 'lakes', 'states', 'regions']
 
 function bounds(ring) {
   let west = Infinity
@@ -94,17 +96,35 @@ export function getExploreGeography() {
   exploreMapPromise ??= Promise.all([getGeography(true), readGeography('./assets/map-units.json')])
     .then(([geography, units]) => {
       const unitsByCountry = new Map()
-      for (const entry of units) {
-        const parent = entry[1].countryId
+      const regions = new Map()
+      for (const [id, feature] of units) {
+        if (countryIds.has(id)) continue
+        const region = { ...feature, category: 'regions' }
+        regions.set(id, region)
+        const parent = region.countryId
         if (!parent) continue
         if (!unitsByCountry.has(parent)) unitsByCountry.set(parent, [])
-        unitsByCountry.get(parent).push(entry)
+        unitsByCountry.get(parent).push([id, region])
       }
-      const remaining = [...geography.features].filter(([id]) => !units.has(id))
-      const features = new Map([...units, ...remaining])
-      const land = remaining.filter(([id, feature]) => feature.category === 'countries' && !unitsByCountry.has(id))
-      const polygons = [...land, ...units].flatMap(([, feature]) => feature.polygons)
-      return { ...geography, polygons, features, unitsByCountry, units }
+      const primary = new Map()
+      const land = []
+      const countryLand = []
+      for (const [id, feature] of geography.features) {
+        if (feature.category !== 'countries' || countryIds.has(id)) {
+          primary.set(id, feature)
+          if (feature.category === 'countries') countryLand.push(feature)
+        } else {
+          land.push(feature)
+          if (!regions.has(id)) regions.set(id, { ...feature, category: 'regions' })
+        }
+      }
+      const regionOverlays = [...regions].filter(([id]) => units.has(id) || !unitsByCountry.has(id))
+      return {
+        features: new Map([...regions, ...primary]), unitsByCountry,
+        polygons: land.flatMap(feature => feature.polygons),
+        countryPolygons: countryLand.flatMap(feature => feature.polygons),
+        overlays: { ...geography.overlays, regions: regionOverlays.map(([, feature]) => feature) },
+      }
     })
     .catch(error => {
       exploreMapPromise = undefined
@@ -185,7 +205,7 @@ export function paintMap(container, geography, country, showName, view, guess, o
 
 export function paintExploreMap(container, geography, { onPick, onFrame, onActivity, layers }) {
   return createMap(container, geography, {
-    description: 'World map with country and regional borders',
+    description: 'Interactive world map',
     view: {}, viewKey: 'explore', onPick, onFrame, onActivity, initialLayers: layers,
   })
 }
@@ -230,7 +250,7 @@ function createMap(container, geography, { target, wrong, description, view, vie
   const layerColors = Object.fromEntries(overlayLayers.map(category => [
     category, style.getPropertyValue(`--map-layer-${category}`).trim(),
   ]))
-  const colorFor = area => area.category === 'countries' || area.category === 'states' ? highlight : waterHighlight
+  const colorFor = area => ['countries', 'regions', 'states'].includes(area.category) ? highlight : waterHighlight
   let layers = target ? [{ area: target, color: colorFor(target) }] : []
   if (wrong) layers.unshift({ area: wrong, color: wrongColor })
   let enabled = new Set(initialLayers ?? ['countries', ...(target?.category === 'states' ? ['states'] : [])])
@@ -310,8 +330,9 @@ function createMap(container, geography, { target, wrong, description, view, vie
         drawLand(context, area.polygons, viewport, wrap, overview, area.category !== 'oceans')
       }
       context.fillStyle = land
-      drawLand(context, geography.polygons, viewport, wrap, overview, enabled.has('countries'))
-      for (const category of ['states', 'lakes']) {
+      drawLand(context, geography.polygons, viewport, wrap, overview, !exploring && enabled.has('countries'))
+      if (exploring) drawLand(context, geography.countryPolygons, viewport, wrap, overview, enabled.has('countries'))
+      for (const category of ['regions', 'states', 'lakes']) {
         if (!enabled.has(category)) continue
         context.fillStyle = layerColors[category]
         drawLand(context, overlayPolygons[category], viewport, wrap, overview)
@@ -419,6 +440,10 @@ function createMap(container, geography, { target, wrong, description, view, vie
       context.isPointInPath(path, longitude, -latitude, 'evenodd'))
   }
 
+  function explorePlace(id, longitude, latitude) {
+    return { id, longitude, latitude, ...(geography.unitsByCountry.has(id) ? { wholeCountry: true } : {}) }
+  }
+
   function pick(point, pin, source = 'map') {
     const units = baseHeight / (height * view.zoom)
     const longitude = (view.x + (point.x - width / 2) * units) / aspect
@@ -429,16 +454,14 @@ function createMap(container, geography, { target, wrong, description, view, vie
     try {
       const hit = category => (byLayer[category] ?? []).find(([, feature]) =>
         hasPoint(feature, longitude, latitude))
-      const land = ['lakes', 'states', 'countries']
+      const land = ['lakes', 'states', 'regions', 'countries']
       let place
       for (const category of land) {
-        if (!enabled.has(category) && category !== 'countries') continue
+        if (!enabled.has(category)) continue
         place = hit(category)
-        if (place) {
-          if (!enabled.has(category)) return
-          break
-        }
+        if (place) break
       }
+      if (!place && ['countries', 'regions'].some(category => !enabled.has(category) && hit(category))) return
       if (!place && source !== 'map') {
         const candidates = land.filter(category => enabled.has(category)).flatMap(category => byLayer[category])
         for (const radius of [4, 8, 12]) {
@@ -452,7 +475,7 @@ function createMap(container, geography, { target, wrong, description, view, vie
         }
       }
       place ??= (enabled.has('seas') && hit('seas')) || (enabled.has('oceans') && hit('oceans'))
-      if (place) onPick({ id: place[0], longitude, latitude }, pin, source)
+      if (place) onPick(explorePlace(place[0], longitude, latitude), pin, source)
     } finally {
       context.restore()
     }
@@ -660,8 +683,7 @@ function createMap(container, geography, { target, wrong, description, view, vie
         const visibleHeight = 3 * Math.max(1, area.extentY, area.extentX * aspect * height / width)
         Object.assign(view, { x: longitude * aspect, y: -latitude, zoom: Math.max(1, Math.min(maxZoom, baseHeight / visibleHeight)) })
         update()
-        const wholeCountry = geography.unitsByCountry.has(place.id) && !geography.units.has(place.id)
-        return { id: place.id, longitude, latitude, ...(wholeCountry ? { wholeCountry } : {}) }
+        return explorePlace(place.id, longitude, latitude)
       },
     }
   }

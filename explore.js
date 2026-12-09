@@ -5,7 +5,7 @@ import { compactMaps, setupPopup } from './map-layout.js'
 
 const revealDuration = 4000
 const touchRevealDuration = 2800
-const layers = [{ id: 'countries', name: 'Countries' }, ...featureDecks]
+const layers = [{ id: 'countries', name: 'Countries' }, { id: 'regions', name: 'Regions & territories' }, ...featureDecks]
 
 function fold(value) {
   return value.toLowerCase().normalize('NFD').replace(/\p{M}|[^\p{L}\p{N}]/gu, '')
@@ -192,10 +192,10 @@ export function mountExplore(main, settings, saveSettings) {
 
   function logPlace(type, { id, longitude, latitude }, source) {
     const { category, countryId } = places.get(id)
+    const ids = category === 'countries' ? { countryId: id } : category === 'regions' ?
+      { mapUnitId: id, ...(countryId ? { countryId } : {}) } : { featureId: id }
     logActivity(type, {
-      [category === 'countries' ? 'countryId' : 'featureId']: countryId ?? id,
-      ...(countryId ? { mapUnitId: id } : {}),
-      category, longitude, latitude, source,
+      ...ids, category, longitude, latitude, source,
     })
   }
 
@@ -239,7 +239,7 @@ export function mountExplore(main, settings, saveSettings) {
         const place = placeById.get(id)
         const name = place?.name ?? feature.name ?? id
         const parent = placeById.get(feature.countryId)?.name ?? geography.features.get(feature.countryId)?.name
-        const label = feature.displayParent && parent ? `${name} (${parent})` : name
+        const label = feature.displayParent && parent && !name.includes(parent) ? `${name} (${parent})` : name
         return [id, {
           name, label, category: feature.category, countryId: feature.countryId,
           names: [name, label, ...(place?.aliases ?? [])].map(fold),
@@ -310,11 +310,14 @@ export function mountExplore(main, settings, saveSettings) {
   clearButton.addEventListener('click', () => {
     clearTimeout(hideTimer)
     selected = null
+    const all = [...pins.keys()]
     logActivity('explore_labels_cleared', {
-      countryIds: [...new Set([...pins.keys()].filter(id => places.get(id).category === 'countries')
-        .map(id => places.get(id).countryId ?? id))],
-      mapUnitIds: [...pins.keys()].filter(id => places.get(id).countryId),
-      featureIds: [...pins.keys()].filter(id => places.get(id).category !== 'countries'),
+      countryIds: [...new Set(all.flatMap(id => {
+        const { category, countryId } = places.get(id)
+        return category === 'countries' ? [id] : countryId ? [countryId] : []
+      }))],
+      mapUnitIds: all.filter(id => places.get(id).category === 'regions'),
+      featureIds: all.filter(id => !['countries', 'regions'].includes(places.get(id).category)),
     })
     pins.clear()
     recordPins()
