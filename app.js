@@ -8,6 +8,8 @@ import {
 import { getGeography, paintMap } from './map.js'
 import { compactMaps, setupMapFocus, setupPopup, typeIntoMapInput } from './map-layout.js'
 import { mountExplore } from './explore.js'
+import { appliedQuestions, appliedTopics } from './applied-questions.js'
+import { appliedPool, beginAppliedQuiz, recordAppliedAnswer, appliedMisses } from './applied-quiz.js'
 import {
   countActivity, logActivity, logPromptActivity, noteAnswerEdit, noteMapReady, readActivity, showPrompt,
 } from './activity.js'
@@ -86,7 +88,7 @@ function save() {
 function readRoute() {
   const [route, id] = (location.hash.slice(1) || 'today').split('/')
   if (route === 'features') return [route, featureDeckById.has(id) ? id : undefined]
-  if (route === 'quiz') return [route, id === 'play' ? id : undefined]
+  if (route === 'quiz') return [route, ['play', 'applied', 'applied-play'].includes(id) ? id : undefined]
   return ['today', 'continents', 'plans', 'method', 'practice', 'data', 'explore'].includes(route)
     ? [route, regionById.has(id) || (route === 'plans' && id === 'world') ? id : undefined] : ['today']
 }
@@ -475,12 +477,21 @@ function retryQuizButton(missed) {
 
 function renderQuiz(id) {
   const quiz = state.quiz
+  if (id === 'applied' || id === 'applied-play') {
+    renderAppliedQuiz(id === 'applied-play')
+    return
+  }
   if (id === 'play' && quiz) {
     renderPractice(quiz)
     return
   }
   const missed = missedQuizIds(lastCompletedQuiz()).length
   main.innerHTML = `${heading('Quiz', 'Name the places highlighted on the map. Each answer counts toward your score and updates your study progress.')}
+    <section class="quiz-alternative" aria-labelledby="applied-title">
+      <h2 id="applied-title">Applied geography</h2>
+      <p>Plan land routes, trace shipping detours, and work out what connects places.</p>
+      <a class="button button-outline" href="#quiz/applied">Try applied geography ${icon('arrow')}</a>
+    </section>
     <section class="plan-panel quiz-panel">
       ${quiz ? `<div class="quiz-recent"><p>${quizDeckName(quiz.scope)} · ${quiz.steps.length ?
         `${Object.keys(quiz.results).length} of ${quiz.questionCount} answered` :
@@ -511,6 +522,121 @@ function updateQuizCounts(form) {
   const choices = [10, 25, 50].filter(size => size < total).map(size => `<option value="${size}">${size}</option>`)
   count.innerHTML = `${choices.join('')}<option value="${total}">All (${total})</option>`
   if ([...count.options].some(option => option.value === previous)) count.value = previous
+}
+
+function updateAppliedCounts(form) {
+  const total = appliedPool(form.elements.topic.value).length
+  const count = form.elements.count
+  const previous = count.value
+  const short = [5, 10].filter(size => size < total).map(size => `<option value="${size}">${size}</option>`)
+  count.innerHTML = `${short.join('')}<option value="${total}">All (${total})</option>`
+  if ([...count.options].some(option => option.value === previous)) count.value = previous
+}
+
+function appliedRetryButton(round) {
+  const count = appliedMisses(round).length
+  return count ? `<button type="button" class="button button-outline" data-action="applied-retry">Retry missed scenarios (${count})</button>` : ''
+}
+
+function appliedScore(round) {
+  return Object.values(round.results).filter(result => result.correct).length
+}
+
+function renderAppliedQuiz(play) {
+  const round = state.appliedQuiz
+  if (play && round) {
+    if (round.index < round.ids.length) renderAppliedQuestion(round)
+    else {
+      showPrompt(null, 'session_complete')
+      const missed = appliedMisses(round)
+      main.innerHTML = `${back('#quiz/applied', 'Applied geography')}${heading('Round complete', appliedTopics.get(round.topic))}
+        <section class="plan-panel applied-panel">
+          <h2>${appliedScore(round)} of ${round.ids.length} correct</h2>
+          ${missed.length ? `<details class="quiz-missed"><summary>Review ${plural(missed.length, 'miss')}</summary><ul>${missed.map(id => {
+            const { prompt, explanation } = appliedQuestions.get(id)
+            return `<li><strong>${prompt}</strong><p>${explanation}</p></li>`
+          }).join('')}</ul></details>` : ''}
+          <div class="button-row">${appliedRetryButton(round)}<a class="button button-primary" href="#quiz/applied">Choose another round</a></div>
+        </section>`
+    }
+    return
+  }
+
+  const seen = Object.keys(state.appliedHistory ?? {}).length
+  main.innerHTML = `${back('#quiz', 'Quiz')}${heading('Applied geography', 'Use borders, coastlines, and waterways to solve travel and shipping scenarios.')}
+    <section class="plan-panel quiz-panel">
+      ${round ? `<div class="quiz-recent"><p>${appliedTopics.get(round.topic)} · ${round.index < round.ids.length ?
+        `${Object.keys(round.results).length} of ${round.ids.length} answered` :
+        `${appliedScore(round)} of ${round.ids.length} correct`}</p>
+        <div class="button-row"><a href="#quiz/applied-play" class="button button-outline">${round.index < round.ids.length ? 'Resume round' : 'View score'}</a>
+        ${appliedRetryButton(state.lastAppliedQuiz)}</div></div>` : ''}
+      <form id="applied-quiz-form">
+        <div class="quiz-fields">
+          <label>Topic<select name="topic">${[...appliedTopics].map(([id, name]) => `<option value="${id}">${name}</option>`).join('')}</select></label>
+          <label>Questions<select name="count"></select></label>
+        </div>
+        <button class="button button-primary" type="submit">Start round ${icon('arrow')}</button>
+      </form>
+      <p class="applied-coverage">${seen} of ${appliedQuestions.size} scenarios tried</p>
+    </section>`
+  const form = main.querySelector('#applied-quiz-form')
+  form.elements.topic.value = round?.topic ?? 'mixed'
+  updateAppliedCounts(form)
+}
+
+function renderAppliedQuestion(round) {
+  const id = round.ids[round.index]
+  const question = appliedQuestions.get(id)
+  const result = round.results[id]
+  showPrompt({
+    promptId: `${round.id}:${id}`, sessionId: round.id, stepIndex: round.index,
+    phase: result ? 'feedback' : 'recall', mode: 'applied_quiz', scenarioId: id,
+    topic: question.topic, answerPlaceIds: question.solutions,
+  })
+  let panel = main.querySelector('.applied-question')
+  if (panel?.dataset.session !== round.id) {
+    main.innerHTML = `${back('#quiz/applied', 'Round setup')}${heading('Applied geography')}
+      <section class="plan-panel applied-panel applied-question" data-session="${round.id}">
+        <p class="applied-progress"></p><h2 id="scenario-text" aria-live="polite" aria-atomic="true"></h2>
+        <p id="scenario-format" class="muted" hidden>Separate names with commas, in the requested order.</p>
+        <form class="answer-form" id="applied-answer-form">
+          <label for="applied-answer" class="sr-only">Your answer</label>
+          <input id="applied-answer" name="answer" type="text" placeholder="Your answer" maxlength="180"
+            autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="go" data-map-input required>
+          <button class="button button-primary" type="submit">Check answer</button>
+          <button class="button button-text" type="button" data-action="applied-skip">Skip</button>
+        </form>
+        <p class="applied-validation" role="status" hidden></p>
+        <div class="applied-response" aria-live="polite"></div>
+      </section>`
+    panel = main.querySelector('.applied-question')
+  }
+  const phase = `${id}:${Boolean(result)}`
+  if (panel.dataset.phase === phase) return
+  panel.dataset.phase = phase
+  panel.querySelector('.applied-progress').textContent = `${appliedTopics.get(question.topic)} · ${round.index + 1} of ${round.ids.length}`
+  panel.querySelector('#scenario-text').textContent = question.prompt
+  const ordered = question.solutions[0].length > 1
+  panel.querySelector('#scenario-format').hidden = !ordered
+  panel.querySelector('.applied-validation').hidden = true
+  const form = panel.querySelector('form')
+  const input = form.elements.answer
+  input.setAttribute('aria-describedby', ordered ? 'scenario-text scenario-format' : 'scenario-text')
+  input.value = ''
+  input.required = !result
+  input.placeholder = result ? `Press ${compactMaps.matches ? 'Go' : 'Enter'} to continue` : 'Your answer'
+  form.querySelector('[type="submit"]').textContent = result
+    ? round.index + 1 === round.ids.length ? 'See score' : 'Continue'
+    : 'Check answer'
+  form.querySelector('[data-action="applied-skip"]').disabled = Boolean(result)
+  const answer = (result?.solution ?? question.solutions[0]).map(placeId => placeById.get(placeId).name).join(' → ')
+  const [source, url] = question.source
+  panel.querySelector('.applied-response').innerHTML = result ? `<div class="applied-feedback">
+    <strong class="${result.correct ? 'correct-text' : 'missed-text'}">${result.corrected ? 'Correct · typo fixed' : result.correct ? 'Correct' : 'Answer'}</strong>
+    <p><strong>${answer}</strong></p>${result.submitted ? '<p class="applied-submitted">You entered <span></span></p>' : ''}<p>${question.explanation}</p>
+    <a class="text-link" href="${url}" target="_blank" rel="noopener noreferrer">${source} ${icon('external')}</a>
+    </div>` : ''
+  if (result?.submitted) panel.querySelector('.applied-submitted span').textContent = result.submitted
 }
 
 function renderQuizScore(session) {
@@ -689,7 +815,8 @@ function render(focus = false) {
     lastRoute = routeKey
   }
   const inExercise = route === 'practice' || (route === 'quiz' && id === 'play' && state.quiz)
-  if (!inExercise) showPrompt(null, 'left_practice')
+  const inAppliedQuiz = route === 'quiz' && id === 'applied-play' && state.appliedQuiz?.index < state.appliedQuiz?.ids.length
+  if (!inExercise && !inAppliedQuiz) showPrompt(null, 'left_practice')
   if (route !== 'explore' && explorer) {
     explorer.dispose()
     explorer = undefined
@@ -713,14 +840,14 @@ function render(focus = false) {
   mapFocus.layout()
   clearTimeout(reviewTimer)
   const next = nextSameDayReview(state, undefined, today)
-  if (next !== null && !(inExercise && currentExercise()?.steps.length)) {
+  if (next !== null && !inAppliedQuiz && !(inExercise && currentExercise()?.steps.length)) {
     reviewTimer = setTimeout(() => render(), Math.max(0, next - Date.now()) + 30)
   }
   document.title = `${main.querySelector('h1').textContent} · Meridian`
   if (focus && !(compactMaps.matches && main.classList.contains('mobile-map'))) {
     window.scrollTo({ top: 0, behavior: 'instant' })
-    const target = inExercise && matchMedia('(pointer: fine)').matches
-      ? main.querySelector('#answer, .exercise-controls .button-primary') : null
+    const target = (inExercise || inAppliedQuiz) && matchMedia('(pointer: fine)').matches
+      ? main.querySelector('#answer, #applied-answer, .exercise-controls .button-primary') : null
     const focusTarget = target ?? main
     focusTarget.focus({ preventScroll: true })
   }
@@ -874,6 +1001,57 @@ function startQuiz(scope, count, source) {
   go('quiz/play')
 }
 
+function startAppliedQuiz(topic, count, source) {
+  if (!appliedTopics.has(topic) || !Number.isInteger(count) || count < 1) return
+  const candidate = beginAppliedQuiz(topic, count, state.appliedHistory, dayNumber(), source && appliedMisses(source))
+  if (!candidate.ids.length) return
+  const previous = state.appliedQuiz
+  if (previous && previous.index < previous.ids.length && !window.confirm('Replace this round? Your scenario history will stay saved.')) return
+  const round = { ...candidate, id: crypto.randomUUID(), startedAtMs: Date.now() }
+  state.appliedQuiz = round
+  logActivity('applied_quiz_started', { sessionId: round.id, topic, scenarioIds: round.ids, retryOfQuizId: source?.id ?? null })
+  save()
+  go('quiz/applied-play')
+}
+
+function answerAppliedQuestion(form, skipped = false) {
+  const round = state.appliedQuiz
+  const raw = form.elements.answer.value
+  const id = round.ids[round.index]
+  if (round.results[id]) {
+    if (skipped) return
+    logPromptActivity('feedback_dismissed')
+    round.index++
+    if (round.index === round.ids.length) {
+      round.completedAtMs = Date.now()
+      state.lastAppliedQuiz = round
+      logActivity('applied_quiz_completed', {
+        sessionId: round.id, topic: round.topic, correct: appliedScore(round), total: round.ids.length, results: round.results,
+      })
+      save()
+      render(true)
+      return
+    }
+  } else {
+    state.appliedHistory ??= {}
+    const result = recordAppliedAnswer(round, state.appliedHistory, raw, dayNumber(), skipped)
+    if (!result) {
+      const message = main.querySelector('.applied-validation')
+      message.textContent = 'Enter the names with no blank entries.'
+      message.hidden = false
+      logPromptActivity('answer_validation_failed', { rawAnswer: raw })
+      return
+    }
+    logPromptActivity(skipped ? 'answer_revealed' : 'answer_submitted', {
+      rawAnswer: raw, grade: result.corrected ? 'corrected' : result.correct ? 'correct' : 'incorrect',
+      ...(skipped ? { skipped: true } : {}), review: state.appliedHistory[id],
+    })
+  }
+  save()
+  renderAppliedQuestion(round)
+  if (skipped && document.activeElement !== form.elements.answer) form.querySelector('[type="submit"]').focus({ preventScroll: true })
+}
+
 function submitRecall(rawAnswer, revealed = false) {
   const session = currentExercise()
   const quiz = session.mode === 'quiz'
@@ -954,6 +1132,11 @@ document.addEventListener('click', event => {
   else if (action === 'quiz-misses') {
     const last = lastCompletedQuiz()
     if (last) startQuiz(last.scope, missedQuizIds(last).length, last)
+  } else if (action === 'applied-retry') {
+    const last = state.lastAppliedQuiz
+    if (last) startAppliedQuiz(last.topic, appliedMisses(last).length, last)
+  } else if (action === 'applied-skip') {
+    answerAppliedQuestion(button.form, true)
   }
   else if (action === 'toggle-map-focus') mapFocus.toggle()
   else if (action === 'export-data') exportData(button)
@@ -970,8 +1153,8 @@ document.addEventListener('click', event => {
 })
 
 document.addEventListener('keydown', event => {
-  if (!document.querySelector('dialog[open]')) typeIntoMapInput(event, main)
-})
+  typeIntoMapInput(event, document.querySelector('dialog[open]') ?? main)
+}, { capture: true })
 
 document.addEventListener('submit', event => {
   if (event.target === planForm) {
@@ -1004,6 +1187,12 @@ document.addEventListener('submit', event => {
   } else if (event.target.id === 'quiz-form') {
     event.preventDefault()
     startQuiz(event.target.elements.scope.value, Number(event.target.elements.count.value))
+  } else if (event.target.id === 'applied-quiz-form') {
+    event.preventDefault()
+    startAppliedQuiz(event.target.elements.topic.value, Number(event.target.elements.count.value))
+  } else if (event.target.id === 'applied-answer-form') {
+    event.preventDefault()
+    answerAppliedQuestion(event.target)
   } else if (event.target.id === 'answer-form') {
     event.preventDefault()
     const session = currentExercise()
@@ -1035,17 +1224,21 @@ document.addEventListener('submit', event => {
 })
 
 main.addEventListener('input', event => {
-  if (event.target.id === 'answer') noteAnswerEdit(event)
+  if (event.target.id === 'answer' || event.target.id === 'applied-answer') noteAnswerEdit(event)
+  if (event.target.id === 'applied-answer') main.querySelector('.applied-validation').hidden = true
 })
 main.addEventListener('pointerdown', event => {
-  const form = event.target.closest('.compact-exercise .answer-form')
+  const form = event.target.closest('.compact-exercise .answer-form, #applied-answer-form')
   if (form && event.target.closest('button') && document.activeElement === form.elements.answer) event.preventDefault()
 })
 main.addEventListener('change', event => {
   if (event.target.name === 'scope' && event.target.form?.id === 'quiz-form') updateQuizCounts(event.target.form)
+  if (event.target.name === 'topic' && event.target.form?.id === 'applied-quiz-form') updateAppliedCounts(event.target.form)
 })
 main.addEventListener('invalid', event => {
-  if (event.target.id === 'answer') logPromptActivity('answer_validation_failed', { rawAnswer: event.target.value })
+  if (event.target.id === 'answer' || event.target.id === 'applied-answer') {
+    logPromptActivity('answer_validation_failed', { rawAnswer: event.target.value })
+  }
 }, true)
 planForm.addEventListener('input', event => {
   if (event.target === planCountryFilter) {

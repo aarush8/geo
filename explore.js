@@ -6,6 +6,9 @@ import { compactMaps, setupPopup } from './map-layout.js'
 const revealDuration = 4000
 const touchRevealDuration = 2800
 const layers = [{ id: 'countries', name: 'Countries' }, { id: 'regions', name: 'Regions & territories' }, ...featureDecks]
+const layerNames = new Map(layers.map(({ id, name }) => [id, name]))
+layerNames.set('countries', 'country')
+layerNames.set('states', 'U.S. state')
 
 function fold(value) {
   return value.toLowerCase().normalize('NFD').replace(/\p{M}|[^\p{L}\p{N}]/gu, '')
@@ -119,10 +122,12 @@ export function mountExplore(main, settings, saveSettings) {
   let pins = new Map(settings.pins.map(place => [place.id, place]))
   let enabledLayers = new Set(settings.layers)
   let places = new Map()
+  let searchOptions = []
   let labels = []
   let overlay
   let map
   let selected
+  let preview
   let hideTimer
 
   function isVisible(id) {
@@ -136,11 +141,19 @@ export function mountExplore(main, settings, saveSettings) {
     if (!map) return
 
     datalist.replaceChildren()
-    const sorted = [...new Set([...places].filter(([id]) => isVisible(id))
-      .map(([, place]) => place.name))].sort((a, b) => a.localeCompare(b))
-    for (const name of sorted) {
+    const visible = [...places].filter(([id]) => isVisible(id))
+    const counts = new Map()
+    for (const [, place] of visible) {
+      const name = fold(place.label)
+      counts.set(name, (counts.get(name) ?? 0) + 1)
+    }
+    searchOptions = visible.map(([id, place]) => {
+      const suggestion = counts.get(fold(place.label)) > 1 ? `${place.label} (${layerNames.get(place.category)})` : place.label
+      return { id, suggestion, name: fold(place.name), label: fold(place.label), aliases: place.aliases }
+    }).sort((a, b) => a.suggestion.localeCompare(b.suggestion))
+    for (const { suggestion } of searchOptions) {
       const option = document.createElement('option')
-      option.value = name
+      option.value = suggestion
       datalist.append(option)
     }
     map.setLayers(enabledLayers)
@@ -152,7 +165,7 @@ export function mountExplore(main, settings, saveSettings) {
     labels = []
     overlay.replaceChildren()
     const visible = [...pins.values()].filter(place => isVisible(place.id))
-    if (selected && !pins.has(selected.id) && isVisible(selected.id)) visible.push(selected)
+    if (preview && !pins.has(preview.id) && isVisible(preview.id)) visible.push(preview)
     for (const place of visible) {
       const element = document.createElement('span')
       element.className = 'explore-label'
@@ -165,6 +178,7 @@ export function mountExplore(main, settings, saveSettings) {
     for (const label of labels) label.size = { width: label.element.offsetWidth, height: label.element.offsetHeight }
     map.highlight(visible.map(place => place.id))
     pinButton.disabled = !selected || !isVisible(selected.id) || pins.has(selected.id)
+    pinButton.title = pinButton.disabled ? '' : `Pin ${places.get(selected.id).label}`
   }
 
   function refreshPins() {
@@ -202,6 +216,7 @@ export function mountExplore(main, settings, saveSettings) {
   function pin(place, source) {
     clearTimeout(hideTimer)
     selected = null
+    preview = null
     if (!pins.has(place.id)) {
       pins.set(place.id, place)
       recordPins()
@@ -214,11 +229,12 @@ export function mountExplore(main, settings, saveSettings) {
   function reveal(place, source) {
     clearTimeout(hideTimer)
     selected = place
+    preview = place
     announcement.textContent = places.get(place.id).label
     logPlace('explore_country_revealed', place, source)
     refreshLabels()
     hideTimer = setTimeout(() => {
-      selected = null
+      preview = null
       if (container.isConnected) refreshLabels()
     }, source === 'touch_hold' ? touchRevealDuration : revealDuration)
   }
@@ -242,7 +258,7 @@ export function mountExplore(main, settings, saveSettings) {
         const label = feature.displayParent && parent && !name.includes(parent) ? `${name} (${parent})` : name
         return [id, {
           name, label, category: feature.category, countryId: feature.countryId,
-          names: [name, label, ...(place?.aliases ?? [])].map(fold),
+          aliases: (place?.aliases ?? []).map(fold),
         }]
       }))
       map = paintExploreMap(container, geography, {
@@ -270,22 +286,22 @@ export function mountExplore(main, settings, saveSettings) {
     event.preventDefault()
     if (!map) return
     const query = fold(input.value)
-    const entries = [...places].filter(([id]) => isVisible(id))
-    let exact = entries.filter(([, place]) => place.names.includes(query))
-    if (exact.length === 2 && exact.some(([, place]) => place.countryId === 'USA') &&
-        exact.some(([, place]) => place.category === 'states')) {
-      exact = exact.filter(([, place]) => place.category === 'states')
+    let matches = searchOptions.filter(({ suggestion }) => fold(suggestion) === query)
+    if (!matches.length && query) {
+      matches = searchOptions.filter(({ name, label }) => name === query || label === query)
+      if (!matches.length) matches = searchOptions.filter(({ aliases }) => aliases.includes(query))
+      if (!matches.length) matches = searchOptions.filter(({ suggestion, name, aliases }) =>
+        fold(suggestion).startsWith(query) || name.startsWith(query) || aliases.some(alias => alias.startsWith(query)))
     }
-    const matches = exact.length ? exact : query ? entries.filter(([, place]) =>
-      place.names.some(name => name.startsWith(query))) : []
     if (matches.length !== 1) {
-      message.textContent = matches.length ? 'Choose a place from the search suggestions.' : 'No place matches in the selected layers.'
+      message.textContent = matches.length === 2 ? `Choose ${matches[0].suggestion} or ${matches[1].suggestion}.` :
+        matches.length ? 'Choose a place from the search suggestions.' : 'No place matches in the selected layers.'
       message.hidden = false
       return
     }
     message.hidden = true
-    const [id, place] = matches[0]
-    input.value = place.name
+    const { id, suggestion } = matches[0]
+    input.value = suggestion
     reveal(map.center({ id }), 'search')
     if (options.open) options.close()
   })
@@ -310,6 +326,7 @@ export function mountExplore(main, settings, saveSettings) {
   clearButton.addEventListener('click', () => {
     clearTimeout(hideTimer)
     selected = null
+    preview = null
     const all = [...pins.keys()]
     logActivity('explore_labels_cleared', {
       countryIds: [...new Set(all.flatMap(id => {

@@ -100,16 +100,24 @@ export function setupPopup(popup, trigger) {
   })
 }
 
-export function typeIntoMapInput(event, main) {
-  if (!desktopPointer.matches || event.defaultPrevented || event.isComposing ||
-      event.altKey || event.ctrlKey || event.metaKey || event.key.length !== 1 ||
-      !/[\p{L}\p{N}]/u.test(event.key)) return
-  if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]')) return
-  const input = main.querySelector('[data-map-input]:enabled')
-  if (!input) return
+export function typeIntoMapInput(event, scope) {
+  if (event.defaultPrevented || event.isComposing || event.metaKey ||
+      ((event.altKey || event.ctrlKey) && !event.getModifierState('AltGraph')) ||
+      [...event.key].length !== 1 || /\s/u.test(event.key)) return
+  const target = event.target
+  if (target instanceof Element && (target.isContentEditable || target.closest('select, textarea') ||
+      (target instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'submit', 'reset', 'range'].includes(target.type)) ||
+      (target.closest('.map-canvas') && ['+', '-', '='].includes(event.key)))) return
+  const input = scope.querySelector('input[data-map-input]:enabled')
+  if (!input || input.readOnly || input.closest('[hidden], [inert]')) return
+
+  const popup = input.closest('dialog:not([open])')
+  if (popup) popup.showModal()
+  if (!input.getClientRects().length) return
+  input.focus()
+  if (document.activeElement !== input) return
 
   event.preventDefault()
-  input.focus()
   const start = input.selectionStart
   const end = input.selectionEnd
   if (input.maxLength >= 0 && input.value.length - (end - start) + event.key.length > input.maxLength) return

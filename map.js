@@ -9,6 +9,7 @@ const featureMetadata = new Map(featureCatalog.map(feature => [feature.id, featu
 const countryIds = new Set(countryCatalog.map(country => country.id))
 const marineLayers = ['oceans', 'seas']
 const overlayLayers = [...marineLayers, 'lakes', 'states', 'regions']
+const mapAspect = 0.86
 
 function bounds(ring) {
   let west = Infinity
@@ -166,7 +167,7 @@ function mapCountry(geography, country) {
   const nearby = feature.polygons.map(({ box: [west, south, east, north] }) => {
     const shift = 360 * Math.round((longitude - (west + east) / 2) / 360)
     return [west + shift, south, east + shift, north]
-  }).filter(([west, south, east, north]) => (
+  }).filter(([west, south, east, north]) => !['regions', 'countries'].includes(feature.category) || (
     longitude >= west - 15 && longitude <= east + 15 &&
     latitude >= south - 13 && latitude <= north + 13
   ))
@@ -176,8 +177,8 @@ function mapCountry(geography, country) {
   const spanY = Math.max(0, ...nearby.map(([, south, , north]) => north - south))
   return {
     longitude, latitude, spanX, spanY, category: feature.category, polygons: feature.polygons,
-    extentX: Math.min(extentX, feature.category === 'oceans' ? 110 : 180),
-    extentY: Math.min(extentY, feature.category === 'oceans' ? 55 : 90),
+    extentX: Math.min(extentX, 180),
+    extentY: Math.min(extentY, 90),
   }
 }
 
@@ -213,8 +214,9 @@ export function paintExploreMap(container, geography, { onPick, onFrame, onActiv
 function createMap(container, geography, { target, wrong, description, view, viewKey, onActivity, onPick, onFrame, initialLayers }) {
   const exploring = !target
   const comparison = wrong && comparisonFrame(target, wrong)
-  const aspect = exploring ? 0.86 : Math.max(0.42, Math.cos((comparison?.latitude ?? target.latitude) * Math.PI / 180))
+  const aspect = mapAspect
   const worldWidth = 360 * aspect
+  const fullLongitude = target?.spanX > 359 || wrong?.spanX > 359
   const focused = Boolean(container.closest('.map-focus'))
   const focusLabel = focused ? 'Exit focus mode' : 'Focus mode'
 
@@ -294,7 +296,7 @@ function createMap(container, geography, { target, wrong, description, view, vie
     const east = (width - originX) / scaleX
     const south = (originY - height) / scaleY
     const north = originY / scaleY
-    const clipWorld = target?.category === 'oceans' && east - west > 360
+    const clipWorld = !exploring && east - west > 360
     const drawWest = clipWorld ? view.x / aspect - 180 : west
     const drawEast = clipWorld ? view.x / aspect + 180 : east
     const viewport = { west: drawWest, east: drawEast, south, north, scaleX, scaleY }
@@ -394,20 +396,26 @@ function createMap(container, geography, { target, wrong, description, view, vie
       }
     }
     const ratio = width / height
+    const worldHeight = 1.025 * Math.max(180, worldWidth / ratio)
     if (exploring) {
-      baseHeight = 1.025 * Math.max(180, worldWidth / ratio)
+      baseHeight = worldHeight
       minZoom = 1
       const zoom = compactMaps.matches ? Math.max(1, Math.min(2.15, baseHeight / 255)) : 1
       initial = { x: 0, y: 0, zoom }
+    } else if (fullLongitude) {
+      baseHeight = worldHeight
+      minZoom = 1
+      const center = comparison ? (target.spanX > 359 ? wrong : target) : null
+      initial = { x: (center?.longitude ?? 0) * aspect, y: 0, zoom: 1 }
     } else {
       const minimum = target.category === 'lakes' ? 2 : 10
-      baseHeight = 2 * Math.max(minimum, target.extentY * 1.48, target.extentX * aspect / ratio * 1.48)
+      baseHeight = Math.min(worldHeight, 2 * Math.max(minimum, target.extentY * 1.48, target.extentX * aspect / ratio * 1.48))
       minZoom = Math.min(1, Math.max(baseHeight * ratio / worldWidth, baseHeight / 180))
       initial = { x: target.longitude * aspect, y: -target.latitude, zoom: 1 }
     }
-    if (comparison) {
-      const fitHeight = Math.min(180, 1.16 * Math.max(comparison.height, comparison.width * aspect / ratio))
-      minZoom = Math.min(minZoom, baseHeight / Math.min(180, fitHeight * 1.14))
+    if (comparison && !fullLongitude) {
+      const fitHeight = Math.min(worldHeight, 1.16 * Math.max(comparison.height, comparison.width * aspect / ratio))
+      minZoom = Math.min(minZoom, baseHeight / Math.min(worldHeight, fitHeight * 1.14))
       initial = {
         x: comparison.longitude * aspect, y: -comparison.latitude, zoom: Math.min(1, baseHeight / fitHeight),
       }
@@ -630,7 +638,7 @@ function createMap(container, geography, { target, wrong, description, view, vie
       case '+':
       case '=': zoomBy(1.4); break
       case '-': zoomBy(1 / 1.4); break
-      case '0': reset(); break
+      case 'Home': reset(); break
       default: return
     }
     event.preventDefault()

@@ -16,7 +16,7 @@ Open [http://127.0.0.1:4173](http://127.0.0.1:4173). The app uses bundled maps a
 
 Start daily practice from **Today**, or open **Continents** to study a single deck. You’ll review countries that are due, see the names and locations of new countries, then recall their names from the map. A small, unambiguous typo counts as correct. If you guess a different country, the map shows your guess in red and the answer in green. A missed answer gets one retry in the same session.
 
-Drag the practice map to pan. Use the map buttons, mouse wheel, or a two-finger pinch to zoom. With the map focused, use the arrow keys to pan, + and − to zoom, and 0 to reset. Drag the grip below the map to resize it. Double-click the grip or press Home on it to reset the height.
+Drag the practice map to pan. Use the map buttons, mouse wheel, or a two-finger pinch to zoom. With the map focused, use the arrow keys to pan, + and − to zoom, and Home to reset. Drag the grip below the map to resize it. Double-click the grip or press Home on it to reset the height.
 
 Open **Explore** to use the map outside a practice session. On desktop, click for a temporary label or right-click to pin it. On mobile, tap to pin or press and hold for a preview. Open **Map options** on mobile to find places, change layers, or clear pins. Explore uses Natural Earth’s named subdivisions, including Martinique and French Guiana. Pins stay saved in this browser. [Natural Earth map subunits](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-admin-0-details/)
 
@@ -24,7 +24,9 @@ Use **Features** to study the five oceans, 50 U.S. states, or selected seas, gul
 
 Open **Quiz** to test all countries, one continent, or any feature deck. Short quizzes favor places due for review, and full quizzes ask each place once. The score counts first answers, including corrected typos. A skip shows the answer and counts as a miss. **Quiz missed places** starts a new round with just the places missed in the last completed quiz. Quiz answers update the same cards used by daily practice and study plans. Misses come back for review, and early correct answers keep their review dates. Quiz activity and scores are included in the raw data export.
 
-On mobile, interactive maps fill the available screen. In practice and quizzes, tap the answer field once. Correct answers advance after a short pause, and after a miss you can press **Go** again to continue with the keyboard still open. On desktop, use **Focus mode** to expand the map and its controls. Typing takes you straight to the practice answer or Explore search field.
+Choose **Quiz → Applied geography** to practice overland routes, shipping, and regional connections. Choose **Multi-step only** for questions that require a sequence of places. Type the missing names in order, separated by commas. Each scenario explains the answer and links to a geographic reference. Short rounds prioritize scenarios due for review, then new scenarios. **Retry missed scenarios** reviews only the misses from the last completed round. Scenario progress is saved in the browser alongside regular study progress.
+
+On mobile, interactive maps fill the available screen. In practice and quizzes, tap the answer field once. Correct answers advance after a short pause, and after a miss you can press **Go** again to continue with the keyboard still open. On desktop, use **Focus mode** to expand the map and its controls. With a keyboard, start typing to focus the answer field or open Explore search.
 
 Choose **New plan** to study a continent or **All continents** over 1–365 days. Meridian distributes still-unseen countries across the introduction days and sets aside up to three final days for review on longer plans. Plans share country progress, and missed introductions carry forward. The target date is for coverage, and retention builds over subsequent reviews.
 
