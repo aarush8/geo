@@ -8,7 +8,9 @@ import re
 import runpy
 
 ROOT = Path(__file__).resolve().parents[1]
-simplify_ring = runpy.run_path(str(ROOT / "scripts/build-maps.py"))["simplify_ring"]
+map_tools = runpy.run_path(str(ROOT / "scripts/build-maps.py"))
+simplify_ring = map_tools["simplify_ring"]
+label_coordinates = map_tools["label_coordinates"]
 
 OCEANS = {
     "Pacific Ocean": (-149, 8),
@@ -26,6 +28,11 @@ SEAS = [
     "Gulf of Mexico", "Persian Gulf", "Bay of Bengal", "Hudson Bay", "Gulf of Alaska",
     "English Channel", "Strait of Gibraltar", "Strait of Malacca",
 ]
+# Natural Earth only supplies coastal fragments for this strait. Use the IHO entrance limits
+# catalogued at https://www.ncei.noaa.gov/archive/archive-management-system/OAS/bin/prd/jquery/seaname/details/4.
+GIBRALTAR_EXTENT = [[[
+    (-6.0333, 36.1833), (-5.3444, 36.1106), (-5.2833, 35.9), (-5.9233, 35.7933),
+]]]
 LAKES = {
     "Lake Superior": ("Lake Superior",),
     "Lake Michigan": ("Lake Michigan",),
@@ -85,7 +92,7 @@ def generate(states_path, marine_path, lakes_path):
         slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
         place_id = code or f"{category}-{slug}"
         assert polygons, name
-        geography.append([place_id, coordinates or anchor(polygons), polygons])
+        geography.append([place_id, label_coordinates(coordinates or anchor(polygons), polygons), polygons])
         catalog.append({"id": place_id, "name": name, "category": category, "aliases": list(dict.fromkeys(aliases))})
 
     states = [item for item in load(states_path)
@@ -116,7 +123,10 @@ def generate(states_path, marine_path, lakes_path):
             aliases.append(name.removesuffix(" Sea"))
         if name == "Gulf of Mexico":
             aliases.append("Gulf of America")
-        add("seas", name, aliases, polygon_data(item))
+        if name == "Strait of Gibraltar":
+            add("seas", name, aliases, GIBRALTAR_EXTENT, (-5.63, 35.99))
+        else:
+            add("seas", name, aliases, polygon_data(item))
 
     lakes = {item["properties"]["name"]: item for item in load(lakes_path)}
     for source, (name, *aliases) in LAKES.items():

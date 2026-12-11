@@ -9,7 +9,12 @@ const featureMetadata = new Map(featureCatalog.map(feature => [feature.id, featu
 const countryIds = new Set(countryCatalog.map(country => country.id))
 const marineLayers = ['oceans', 'seas']
 const overlayLayers = [...marineLayers, 'lakes', 'states', 'regions']
+const landLayers = ['lakes', 'states', 'regions', 'countries']
 const mapAspect = 0.86
+
+function wrapCoordinate(value, period) {
+  return value - period * Math.floor((value + period / 2) / period)
+}
 
 function bounds(ring) {
   let west = Infinity
@@ -108,22 +113,18 @@ export function getExploreGeography() {
         unitsByCountry.get(parent).push([id, region])
       }
       const primary = new Map()
-      const land = []
-      const countryLand = []
+      const baseLand = []
       for (const [id, feature] of geography.features) {
+        if (feature.category === 'countries') baseLand.push([id, feature])
         if (feature.category !== 'countries' || countryIds.has(id)) {
           primary.set(id, feature)
-          if (feature.category === 'countries') countryLand.push(feature)
         } else {
-          land.push(feature)
-          if (!regions.has(id)) regions.set(id, { ...feature, category: 'regions' })
+          regions.set(id, { ...(regions.get(id) ?? feature), category: 'regions', standalone: true })
         }
       }
       const regionOverlays = [...regions].filter(([id]) => units.has(id) || !unitsByCountry.has(id))
       return {
-        features: new Map([...regions, ...primary]), unitsByCountry,
-        polygons: land.flatMap(feature => feature.polygons),
-        countryPolygons: countryLand.flatMap(feature => feature.polygons),
+        ...geography, features: new Map([...regions, ...primary]), unitsByCountry, baseLand, regionOverlays,
         overlays: { ...geography.overlays, regions: regionOverlays.map(([, feature]) => feature) },
       }
     })
@@ -132,6 +133,10 @@ export function getExploreGeography() {
       throw error
     })
   return exploreMapPromise
+}
+
+export function exploreFeatureVisible(feature, enabled) {
+  return enabled.has(feature?.category) || Boolean(feature?.standalone && enabled.has('countries'))
 }
 
 const focus = {
@@ -261,7 +266,13 @@ function createMap(container, geography, { target, wrong, description, view, vie
   ]))
   const byLayer = {}
   if (onPick) {
-    for (const entry of geography.features) (byLayer[entry[1].category] ??= []).push(entry)
+    for (const entry of geography.features) {
+      const { category } = entry[1]
+      if (category !== 'countries' && category !== 'regions') (byLayer[category] ??= []).push(entry)
+    }
+    byLayer.countries = geography.baseLand
+    byLayer.regions = geography.regionOverlays
+    for (const [category, entries] of Object.entries(byLayer)) byLayer[category] = entries.slice().reverse()
   }
   const controls = container.querySelector('.map-tools')
   const zoomIn = controls.querySelector('[data-map-action="in"]')
@@ -296,12 +307,12 @@ function createMap(container, geography, { target, wrong, description, view, vie
     const east = (width - originX) / scaleX
     const south = (originY - height) / scaleY
     const north = originY / scaleY
-    const clipWorld = !exploring && east - west > 360
+    const clipWorld = east - west > 360
     const drawWest = clipWorld ? view.x / aspect - 180 : west
     const drawEast = clipWorld ? view.x / aspect + 180 : east
     const viewport = { west: drawWest, east: drawEast, south, north, scaleX, scaleY }
-    const firstWrap = exploring ? 0 : Math.floor((drawWest + 180) / 360)
-    const lastWrap = exploring ? 0 : Math.floor((drawEast + 180) / 360)
+    const firstWrap = Math.floor((drawWest + 180) / 360)
+    const lastWrap = Math.floor((drawEast + 180) / 360)
     const overview = scaleY < 7
 
     context.resetTransform()
@@ -332,8 +343,7 @@ function createMap(container, geography, { target, wrong, description, view, vie
         drawLand(context, area.polygons, viewport, wrap, overview, area.category !== 'oceans')
       }
       context.fillStyle = land
-      drawLand(context, geography.polygons, viewport, wrap, overview, !exploring && enabled.has('countries'))
-      if (exploring) drawLand(context, geography.countryPolygons, viewport, wrap, overview, enabled.has('countries'))
+      drawLand(context, geography.polygons, viewport, wrap, overview, enabled.has('countries'))
       for (const category of ['regions', 'states', 'lakes']) {
         if (!enabled.has(category)) continue
         context.fillStyle = layerColors[category]
@@ -373,12 +383,7 @@ function createMap(container, geography, { target, wrong, description, view, vie
   function update() {
     const verticalLimit = Math.max(0, 90 - baseHeight / view.zoom / 2)
     view.y = Math.max(-verticalLimit, Math.min(verticalLimit, view.y))
-    if (exploring) {
-      const horizontalLimit = Math.max(0, (worldWidth - baseHeight * width / (height * view.zoom)) / 2)
-      view.x = Math.max(-horizontalLimit, Math.min(horizontalLimit, view.x))
-    } else {
-      view.x -= worldWidth * Math.floor((view.x + worldWidth / 2) / worldWidth)
-    }
+    view.x = wrapCoordinate(view.x, worldWidth)
     frame ??= requestAnimationFrame(draw)
   }
 
@@ -442,10 +447,10 @@ function createMap(container, geography, { target, wrong, description, view, vie
     update()
   }
 
-  function hasPoint(feature, longitude, latitude) {
-    return feature.polygons.some(({ box: [west, south, east, north], path }) =>
+  function hasPoint(feature, longitude, latitude, overview = false) {
+    return feature.polygons.some(({ box: [west, south, east, north], path, overview: simplified }) =>
       longitude >= west && longitude <= east && latitude >= south && latitude <= north &&
-      context.isPointInPath(path, longitude, -latitude, 'evenodd'))
+      context.isPointInPath(overview ? simplified : path, longitude, -latitude, 'evenodd'))
   }
 
   function explorePlace(id, longitude, latitude) {
@@ -454,31 +459,33 @@ function createMap(container, geography, { target, wrong, description, view, vie
 
   function pick(point, pin, source = 'map') {
     const units = baseHeight / (height * view.zoom)
-    const longitude = (view.x + (point.x - width / 2) * units) / aspect
+    const x = (point.x - width / 2) * units
+    if (Math.abs(x) > worldWidth / 2) return
+    const longitude = wrapCoordinate((view.x + x) / aspect, 360)
     const latitude = -view.y - (point.y - height / 2) * units
-    if (Math.abs(longitude) > 180 || Math.abs(latitude) > 90) return
+    if (Math.abs(latitude) > 90) return
+    const overview = 1 / units < 7
     context.save()
     context.resetTransform()
     try {
-      const hit = category => (byLayer[category] ?? []).find(([, feature]) =>
-        hasPoint(feature, longitude, latitude))
-      const land = ['lakes', 'states', 'regions', 'countries']
+      const hit = category => (byLayer[category] ?? []).find(([, feature]) => hasPoint(feature, longitude, latitude, overview))
       let place
-      for (const category of land) {
+      for (const category of landLayers) {
         if (!enabled.has(category)) continue
         place = hit(category)
         if (place) break
       }
-      if (!place && ['countries', 'regions'].some(category => !enabled.has(category) && hit(category))) return
-      if (!place && source !== 'map') {
-        const candidates = land.filter(category => enabled.has(category)).flatMap(category => byLayer[category])
-        for (const radius of [4, 8, 12]) {
+      if (!place && !enabled.has('countries') && hit('countries')) return
+      if (!place) {
+        const candidates = landLayers.filter(category => enabled.has(category)).flatMap(category => byLayer[category] ?? [])
+        const radii = source.startsWith('touch_') ? [4, 8, 12] : [2]
+        for (const radius of radii) {
           const tolerance = radius * units
           context.lineWidth = 2 * tolerance
-          place = candidates.find(([, feature]) => feature.polygons.some(({ box: [west, south, east, north], path }) =>
+          place = candidates.find(([, feature]) => feature.polygons.some(({ box: [west, south, east, north], path, overview: simplified }) =>
             longitude >= west - tolerance && longitude <= east + tolerance &&
             latitude >= south - tolerance && latitude <= north + tolerance &&
-            context.isPointInStroke(path, longitude, -latitude)))
+            context.isPointInStroke(overview ? simplified : path, longitude, -latitude)))
           if (place) break
         }
       }
@@ -592,7 +599,7 @@ function createMap(container, geography, { target, wrong, description, view, vie
       if (performance.now() - lastTouch <= 750) return
       if (touchClick(event)) {
         if (!pointers.size) pick(pointFor(event), false, 'touch_hold')
-      } else if (event.button === 2) pick(pointFor(event), true)
+      } else if (event.button === 2) pick(pointFor(event), true, 'right_click')
     })
   }
   canvas.addEventListener('lostpointercapture', event => {
@@ -686,8 +693,9 @@ function createMap(container, geography, { target, wrong, description, view, vie
       },
       center(place) {
         const area = mapCountry(geography, place)
-        const longitude = place.longitude ?? area.longitude
-        const latitude = place.latitude ?? area.latitude
+        const [anchorLongitude, anchorLatitude] = geography.features.get(place.id).coordinates
+        const longitude = place.longitude ?? anchorLongitude
+        const latitude = place.latitude ?? anchorLatitude
         const visibleHeight = 3 * Math.max(1, area.extentY, area.extentX * aspect * height / width)
         Object.assign(view, { x: longitude * aspect, y: -latitude, zoom: Math.max(1, Math.min(maxZoom, baseHeight / visibleHeight)) })
         update()

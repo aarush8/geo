@@ -1,4 +1,4 @@
-import { getExploreGeography, paintExploreMap } from './map.js'
+import { exploreFeatureVisible, getExploreGeography, paintExploreMap } from './map.js'
 import { featureDecks, placeById } from './study.js'
 import { logActivity } from './activity.js'
 import { compactMaps, setupPopup } from './map-layout.js'
@@ -16,8 +16,10 @@ function fold(value) {
 
 function positionLabels(labels, { width, height, scaleX, scaleY, originX, originY, controlsBox }) {
   const occupied = controlsBox ? [controlsBox] : []
+  const worldWidth = 360 * scaleX
   for (const { element, place, size } of labels) {
-    const x = originX + place.longitude * scaleX
+    const unwrapped = originX + place.longitude * scaleX
+    const x = unwrapped + worldWidth * Math.round((width / 2 - unwrapped) / worldWidth)
     const y = originY - place.latitude * scaleY
     const visible = x >= 0 && x <= width && y >= 0 && y <= height
     element.hidden = !visible
@@ -47,7 +49,7 @@ export function mountExplore(main, settings, saveSettings) {
   main.innerHTML = `
     <div class="page-heading explore-heading">
       <h1 id="explore-heading">Explore the map</h1>
-      <p class="explore-desktop-hint">Click a place to see its name. Right-click or choose Pin label to keep it.</p>
+      <p class="explore-desktop-hint">Click to see a place’s name. Right-click to pin or unpin it.</p>
       <p class="explore-touch-hint">Tap to pin a name. Press and hold for a preview.</p>
     </div>
     <section class="exercise explore-panel" aria-labelledby="explore-heading">
@@ -131,7 +133,7 @@ export function mountExplore(main, settings, saveSettings) {
   let hideTimer
 
   function isVisible(id) {
-    return enabledLayers.has(places.get(id)?.category)
+    return exploreFeatureVisible(places.get(id), enabledLayers)
   }
 
   function refreshLayers() {
@@ -217,12 +219,13 @@ export function mountExplore(main, settings, saveSettings) {
     clearTimeout(hideTimer)
     selected = null
     preview = null
-    if (!pins.has(place.id)) {
-      pins.set(place.id, place)
+    const removed = source === 'right_click' && pins.delete(place.id)
+    if (removed || !pins.has(place.id)) {
+      if (!removed) pins.set(place.id, place)
       recordPins()
-      logPlace('explore_label_pinned', place, source)
+      logPlace(removed ? 'explore_label_unpinned' : 'explore_label_pinned', place, source)
     }
-    announcement.textContent = `${places.get(place.id).label} pinned.`
+    announcement.textContent = `${places.get(place.id).label} ${removed ? 'unpinned' : 'pinned'}.`
     refreshPins()
   }
 
@@ -257,7 +260,7 @@ export function mountExplore(main, settings, saveSettings) {
         const parent = placeById.get(feature.countryId)?.name ?? geography.features.get(feature.countryId)?.name
         const label = feature.displayParent && parent && !name.includes(parent) ? `${name} (${parent})` : name
         return [id, {
-          name, label, category: feature.category, countryId: feature.countryId,
+          name, label, category: feature.category, countryId: feature.countryId, standalone: feature.standalone,
           aliases: (place?.aliases ?? []).map(fold),
         }]
       }))

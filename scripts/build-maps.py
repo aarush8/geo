@@ -185,6 +185,38 @@ def simplify_geometry(geometry):
     return simplified
 
 
+def horizontal_spans(polygon, latitude):
+    crossings = []
+    for ring in polygon:
+        for (x1, y1), (x2, y2) in zip(ring, ring[1:] + ring[:1]):
+            if (y1 > latitude) != (y2 > latitude):
+                crossings.append(x1 + (x2 - x1) * (latitude - y1) / (y2 - y1))
+    crossings.sort()
+    return zip(crossings[::2], crossings[1::2])
+
+
+def label_coordinates(coordinates, polygons):
+    longitude, latitude = coordinates
+    if any(west < longitude < east for polygon in polygons for west, east in horizontal_spans(polygon, latitude)):
+        return coordinates
+
+    candidates = []
+    for polygon in polygons:
+        south = min(point[1] for point in polygon[0])
+        north = max(point[1] for point in polygon[0])
+        for fraction in (0.5, 0.25, 0.75, 0.12, 0.88, 0.03, 0.97):
+            y = south + fraction * (north - south)
+            for west, east in horizontal_spans(polygon, y):
+                if west < east:
+                    x = (west + east) / 2
+                    distance = math.hypot((x - longitude + 180) % 360 - 180, y - latitude)
+                    candidates.append((distance, x, y))
+    if candidates:
+        _, x, y = min(candidates)
+        return [x, y]
+    return coordinates
+
+
 ADMIN_CODES = {"PSX": "PSE", "SDS": "SSD"}
 UNIT_NAMES = {
     "BFR": "Flanders", "BWR": "Wallonia", "BCR": "Brussels-Capital Region",
@@ -224,6 +256,8 @@ def write_map_units(source, countries):
             ])
             assert row[4] == parent
             row[2].extend(simplify_geometry(feature["geometry"]))
+    for row in units.values():
+        row[1] = label_coordinates(row[1], row[2])
     (ROOT / "assets/map-units.json").write_text(json.dumps(list(units.values()), ensure_ascii=False, separators=(",", ":")))
 
 
@@ -242,7 +276,8 @@ def main(source, units_source=None):
         coordinate = [properties["LABEL_X"], properties["LABEL_Y"]]
         simplified = simplify_geometry(feature["geometry"])
         features.append((code, simplified, region))
-        geography.append([code, coordinate, simplified, UNIT_NAMES.get(code, properties["NAME_EN"] or properties["NAME"])])
+        geography.append([code, label_coordinates(coordinate, simplified), simplified,
+                          UNIT_NAMES.get(code, properties["NAME_EN"] or properties["NAME"])])
         if code in country_regions:
             name, *aliases = NAMES.get(code, (properties["NAME_EN"],))
             catalog.append({
